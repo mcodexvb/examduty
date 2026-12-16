@@ -74,7 +74,7 @@ Also set `"name"` at the top of `wrangler.jsonc` to your Pages project name (e.g
 ## 4. First sign-in and settings
 
 1. **Sign in with Google** using an email from `ADMIN_EMAILS`.
-2. **Settings**:
+2. **Admin** (top menu, visible only to Admins):
    - **College**: full name (printed under signatures) and short name (used in titles).
    - **Rooms**: every exam room with its usual maximum students and floor (0 = ground).
    - **Shifts**: names and default times.
@@ -82,9 +82,14 @@ Also set `"name"` at the top of `wrangler.jsonc` to your Pages project name (e.g
      seniors on lower floors (age cut-offs); invigilators per student.
    - **Remuneration**: currency and hourly rates.
    - **Users & roles**: Google emails of Exam in-charge(s) and Exam Committee Members.
-3. **Faculty Directory**: add or import teachers. For each one, set FID days, gender,
-   section (Morning/Day), approximate birth year and **Google email**.
-   (Or restore a backup file: Dashboard → Backup & Restore.)
+   - **Don't-pair list**: colleagues who should not share an exam room.
+   - **Data & backups**: download/restore a full backup, update faculty from a JSON file
+     (merged by ID — duty counts and anything not in the file are kept), reset.
+3. **Faculty**: add or import teachers. For each one, set type (Associate/Assistant
+   Professor, SACT-I, SACT-II…), FID days, gender, section (Morning/Day), approximate
+   birth year, date of joining and **Google email**. Special duty arrangements
+   ("never on duty", "only in rooms of 4+ invigilators") are set on the teacher's page;
+   the reason goes in a private note only Admins see.
 4. Give the exam office the **room plan template** (Duty Roster → Import room plan →
    Excel template).
 
@@ -92,9 +97,9 @@ Also set `"name"` at the top of `wrangler.jsonc` to your Pages project name (e.g
 
 | Role | Can do |
 |---|---|
-| **Admin** | Everything: settings, users, faculty records, backups, and all below |
-| **Exam in-charge** | Make and save duty charts, Smart Fill/Reshuffle, room-plan import, the Don't-pair list |
-| **Exam Committee Member** | See and print all charts, the dashboard and remuneration reports; no editing |
+| **Admin** | Everything: the Admin area (settings, users, activity log, Don't-pair list, backups), faculty records, and all below |
+| **Exam in-charge** | Make and save duty charts, Smart Fill/Reshuffle, room-plan import; sees the Don't-pair list |
+| **Exam Committee Member** | See and print all charts, the dashboard and remuneration reports; sees the Don't-pair list; no editing |
 | **Teacher** | Only their own duties and remuneration (phone-friendly page) |
 
 - Teachers need no separate account: a Google email on an active faculty record is enough.
@@ -104,8 +109,14 @@ Also set `"name"` at the top of `wrangler.jsonc` to your Pages project name (e.g
 ## Privacy
 
 - Everything in the database is encrypted with `BACKUP_ENCRYPTION_KEY`.
-- The Don't-pair list goes only to Admin and Exam in-charge; the users list only to Admin.
-- Birth years go only to Admin and Exam in-charge (Smart Fill needs them); emails only to Admin.
+- The Don't-pair list goes only to Admin, Exam in-charge and Exam Committee; only Admin can change it.
+- Owner accounts (`ADMIN_EMAILS`) are never sent to any browser, so no one can see who they are.
+- Birth years and special duty arrangements go only to Admin and Exam in-charge; emails and
+  private notes only to Admin.
+- **Activity log** (Admin → Activity log): sign-ins (and refused sign-ins), visits, roster saves and
+  deletions, restores and resets, faculty/settings/user/Don't-list changes, prints and downloads —
+  with time, person, device, approximate place and IP. Who, details, IP and device are encrypted;
+  entries older than about 13 months are removed automatically.
 - The public page files contain no faculty data. Everything comes from the API after sign-in.
 
 ## Moving an existing deployment here
@@ -114,7 +125,7 @@ Also set `"name"` at the top of `wrangler.jsonc` to your Pages project name (e.g
 2. Set up the new site as above, using the **same** `AUTH_SECRET` if you like (not required).
 3. Sign in to the new site as Admin and **restore** the backup file.
 4. The Don't-pair list moves across the first time an Admin or Exam in-charge opens the
-   new site in the browser that held it; otherwise re-enter it in Faculty Directory.
+   new site in the browser that held it; otherwise re-enter it in Admin → Don't-pair list.
 
 ## Developing or testing on your own computer
 

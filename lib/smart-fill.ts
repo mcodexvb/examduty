@@ -3,6 +3,8 @@
 // Rules, in order of strength:
 //   hard   – only faculty available on the date (FID, unavailable dates, retired already
 //            filtered by the caller); one duty per shift; one per day unless repeat is allowed
+//   hard   – special arrangements: 'never' people are skipped; 'groupOnly' people only go
+//            into rooms with enough invigilators and are never made supervisor
 //   strong – never two people from the Don't-pair list in one room (used only as an
 //            emergency when nobody else is left, and then reported)
 //   strong – at least one female invigilator per room when possible
@@ -164,7 +166,7 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
   // 1) Supervisors (only where empty). Prefer people who have supervised before.
   active.forEach(s => {
     if (supers[s]) return;
-    const pool = input.candidates.filter(f => isFree(s, f.name));
+    const pool = input.candidates.filter(f => isFree(s, f.name) && !f.dutyRule);
     const experienced = pool.filter(f => (input.pastSupervisorLoad.get(f.name) || 0) > 0);
     const from = experienced.length ? experienced : pool;
     let best: Faculty | null = null;
@@ -207,6 +209,8 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
         let bestScore = Infinity;
         input.candidates.forEach(f => {
           if (!isFree(s, f.name)) return;
+          if (f.dutyRule === 'never') return;
+          if (f.dutyRule === 'groupOnly' && room.slots.length < (f.minGroupSize || 4)) return;
           let score = load(f.name) * 10 + rand() * jitterSpan;
           if (occupants.some(o => input.isAvoidPair(o, f.name))) score += 100000;
           if (needFemale && f.gender !== 'Female') score += 1000;

@@ -42,7 +42,18 @@ export default function MyDutiesPage() {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not load your duties.');
         return r.json();
       })
-      .then(d => d && setData(d))
+      .then(d => {
+        if (!d) return;
+        setData(d);
+        try {
+          if (!sessionStorage.getItem('vic_visit_logged')) {
+            sessionStorage.setItem('vic_visit_logged', '1');
+            void fetch('/api/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'visit', detail: { page: 'my duties' } }) });
+          }
+        } catch {
+          // private mode
+        }
+      })
       .catch(e => setError(String(e.message || e)));
   }, []);
 

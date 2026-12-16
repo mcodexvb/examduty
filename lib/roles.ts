@@ -15,7 +15,8 @@ export type Permission =
   | 'viewAll'          // see all duty charts, dashboard, directory, remuneration
   | 'editRoster'       // create/edit/save duty charts, Smart Fill, mark leave
   | 'deleteRoster'     // delete saved charts, reset a date
-  | 'dontPairs'        // see and edit the Don't-pair list
+  | 'dontPairs'        // see the Don't-pair list (warnings, Smart Fill)
+  | 'manageDontPairs'  // add/remove Don't pairs
   | 'manageFaculty'    // add/edit/retire faculty, exemptions, birth years, emails
   | 'manageSettings'   // college settings, rooms, rules, rates
   | 'manageUsers'      // add/remove users and roles
@@ -23,9 +24,9 @@ export type Permission =
   | 'ownDuties';       // see own duties and remuneration
 
 export const PERMISSIONS: Record<Role, Permission[]> = {
-  admin: ['viewAll', 'editRoster', 'deleteRoster', 'dontPairs', 'manageFaculty', 'manageSettings', 'manageUsers', 'backups', 'ownDuties'],
+  admin: ['viewAll', 'editRoster', 'deleteRoster', 'dontPairs', 'manageDontPairs', 'manageFaculty', 'manageSettings', 'manageUsers', 'backups', 'ownDuties'],
   'exam-incharge': ['viewAll', 'editRoster', 'deleteRoster', 'dontPairs', 'ownDuties'],
-  committee: ['viewAll', 'ownDuties'],
+  committee: ['viewAll', 'dontPairs', 'ownDuties'],
   teacher: ['ownDuties']
 };
 

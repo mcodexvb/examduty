@@ -19,6 +19,16 @@ export interface Faculty {
   dutyExempt?: boolean;
   /** Approximate year of birth (from the college's NIRF data). Used to keep senior teachers on lower floors. */
   birthYear?: number;
+  /**
+   * Special duty arrangement, set by the Admin. 'never' = never put on exam duty;
+   * 'groupOnly' = only in rooms with at least `minGroupSize` invigilators (default 4), never as supervisor.
+   * The reason is kept in `dutyNote`, which only the Admin can see.
+   */
+  dutyRule?: 'never' | 'groupOnly';
+  minGroupSize?: number;
+  dutyNote?: string;
+  /** YYYY-MM-DD, date of joining the college (from the college's NIRF data). */
+  joiningDate?: string;
   /** Google account email. Lets this teacher sign in and see their own duties. */
   email?: string;
 }

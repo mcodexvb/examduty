@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Calendar, Users, Printer, Trash2, Plus, Search, Filter, X, ChevronDown, Clock, Building2, UserCircle2, User, AlertCircle, ClipboardList, DoorOpen, UserCheck, GripVertical, History, LayoutDashboard, TrendingUp, Share2, Copy, Check, Info, Shield, ArrowLeftRight, Upload, Download, FileUp, Repeat, CalendarOff, ArrowUpNarrowWide, ArrowDownWideNarrow } from 'lucide-react';
+import { Calendar, Users, Printer, Trash2, Plus, Search, Filter, X, ChevronDown, Clock, Building2, UserCircle2, User, AlertCircle, ClipboardList, DoorOpen, UserCheck, GripVertical, History, LayoutDashboard, TrendingUp, Share2, Copy, Check, Info, Shield, ArrowLeftRight, Upload, Download, FileUp, Repeat, CalendarOff, ArrowUpNarrowWide, ArrowDownWideNarrow, Activity, UserCog, ListChecks, IndianRupee, Database, DatabaseBackup, FileDown, Save, EyeOff, ChevronRight, RefreshCw, LogOut, Sun, Moon, Monitor } from 'lucide-react';
 import { getRoomInfo, formatFloor, setActiveRooms } from '@/lib/rooms';
 import { CollegeSettings, DEFAULT_SETTINGS, normalizeSettings } from '@/lib/settings';
 import { getLocalSettings, saveLocalSettings } from '@/lib/settings-local';
@@ -11,8 +11,49 @@ import { parseRoomPlan, suggestInvigilators, roomPlanTemplateCsv, PlannedRoom, S
 import { Faculty, Room, InvigilatorSlot, DragItem, DutyAssignment, ShiftData, AvoidPair } from '@/lib/types';
 import { saveDutyAssignment, getDutyAssignmentByDate, updateDutyCounts, initializeFacultyData, getAllFaculty, getDutyHistoryByFaculty, getAllDutyAssignments, getAllDutyHistory, resetDutyCountsForDate, resetAllDutyCounts, exportBackupData, importBackupData, deleteDutyAssignment, clearAllDutyAssignments, replaceFacultyData, updateFacultyRecord, syncFacultyMetadataFromSeed, isFacultyRetiredOn, getAvoidPairs, saveAvoidPairs, isAvoidPair } from '@/lib/db-utils';
 
-type ViewMode = 'roster' | 'directory' | 'dashboard' | 'about';
-type FacultySortBy = 'name' | 'department' | 'designation' | 'dutyCount' | 'fid' | 'shift';
+type ViewMode = 'roster' | 'directory' | 'dashboard' | 'about' | 'admin';
+type AdminSection = 'overview' | 'activity' | 'users' | 'dontpairs' | 'college' | 'rooms' | 'shifts' | 'rules' | 'pay' | 'data';
+type ActivityItem = {
+  id: number; at: string; action: string; role: string; email: string; name: string;
+  detail: Record<string, any>; ip: string; place: string; device: string;
+};
+
+/** Today as YYYY-MM-DD in local time. */
+const todayISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+/** Whole years between a YYYY-MM-DD date and today. */
+const yearsSince = (iso?: string) => {
+  if (!iso) return undefined;
+  const [y, m, d] = iso.split('-').map(Number);
+  const now = new Date();
+  let years = now.getFullYear() - y;
+  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) years -= 1;
+  return years >= 0 ? years : undefined;
+};
+
+/** Faculty types used across the app. */
+const FACULTY_TYPES = ['Associate Professor', 'Assistant Professor', 'SACT-I', 'SACT-II'] as const;
+const normalizeDesignation = (value: string) => {
+  const v = value.trim().replace(/\s+/g, ' ');
+  const m = v.match(/^sact[\s-]*(i{1,2}|1|2)$/i);
+  if (m) return `SACT-${m[1] === '1' || m[1].toLowerCase() === 'i' ? 'I' : 'II'}`;
+  return v;
+};
+
+/** Tell the server about a visit, print or download, for the admin's activity log. Never blocks the user. */
+const reportActivity = (action: 'visit' | 'print' | 'export', detail?: Record<string, string | number | boolean>) => {
+  try {
+    void fetch('/api/activity', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', keepalive: true,
+      body: JSON.stringify({ action, detail })
+    }).catch(() => undefined);
+  } catch {
+    // ignore
+  }
+};
+type FacultySortBy = 'name' | 'department' | 'designation' | 'dutyCount' | 'fid' | 'shift' | 'age' | 'joining';
 type SortOrder = 'asc' | 'desc';
 type BlobSyncStatus = {
   state: 'idle' | 'syncing' | 'synced' | 'error' | 'disabled';
@@ -613,8 +654,8 @@ const ABOUT_SECTIONS = {
         usage: 'Download Backup: Click "Download Backup" → JSON file downloads with timestamp. Restore Backup: Click file input → Select backup JSON → Confirm replacement. If duty names do not match faculty names (e.g., OCR issues), the app opens a mapping step so unmatched names can be resolved by date, shift, role, and room before final restore.'
       },
       {
-        name: 'Cloud Sync Status (Vercel Blob)',
-        description: 'If configured, the app syncs data to Vercel Blob storage for cloud backup and cross-device access.',
+        name: 'Cloud Sync Status',
+        description: 'Every save is stored in the college\'s private cloud database, so all signed-in users see the same data on any device.',
         usage: 'Status indicator shows: Idle (waiting), Syncing (in progress), Synced (success), Error (failed), Disabled (not configured). Automatic sync happens after saves. Check settings if sync repeatedly fails.'
       },
     ],
@@ -675,7 +716,7 @@ const ABOUT_SECTIONS = {
     
     'Communicate Changes Promptly: If you modify a saved roster, inform affected faculty immediately. Use the Share feature to distribute updated rosters quickly.',
     
-    'Leverage Cloud Sync: If Vercel Blob is configured, ensure it syncs successfully after major saves. This provides disaster recovery and cross-device access.',
+    'Leverage Cloud Sync: Check that the cloud status shows the save went through after major changes. This provides disaster recovery and cross-device access.',
   ],
   
   troubleshooting: [
@@ -693,7 +734,7 @@ const ABOUT_SECTIONS = {
     },
     {
       problem: 'Cloud sync failing',
-      solution: 'Check sync status indicator. If "Disabled" — Vercel Blob is not configured for this deployment. If "Error" — check browser console for details, verify network connection, contact system administrator if it persists. Local storage still works even if cloud sync fails.'
+      solution: 'Check sync status indicator. If "Disabled" — cloud storage is not configured on the server. If "Error" — check browser console for details, verify network connection, contact system administrator if it persists. Local storage still works even if cloud sync fails.'
     },
     {
       problem: 'Cannot delete a saved roster',
@@ -757,7 +798,7 @@ const ABOUT_SECTIONS = {
   },
   
   technicalDetails: {
-    storage: 'All data is stored in browser local storage (IndexedDB or localStorage depending on browser). Optional cloud sync to Vercel Blob if configured by administrator.',
+    storage: 'Data is stored in the college\'s private Cloudflare D1 database, encrypted. Each browser also keeps a working copy for speed and offline use.',
     dataStructure: 'Three main data stores: (1) Duties (saved rosters), (2) History (individual faculty assignments), (3) Faculty (master profile list). Each is backed up independently.',
     compatibility: 'Works in modern browsers: Chrome 90+, Firefox 88+, Safari 14+, Edge 90+. Requires JavaScript enabled. No server required for core functionality (works offline).',
     performance: 'Optimized for up to 500 faculty members and 1000 saved duty rosters. Large datasets may experience slower load times on older devices.',
@@ -774,7 +815,7 @@ const ABOUT_SECTIONS = {
     { term: 'Fairness Score', definition: 'Statistical measure (0-100%) of how evenly duties are distributed. Higher scores indicate more balanced workload distribution.' },
     { term: 'Draft', definition: 'Unsaved roster data temporarily stored in browser. Preserved across page refreshes but not counted in duty analytics until saved.' },
     { term: 'Roster Summary', definition: 'Real-time status panel showing completion of supervisor and invigilator assignments for the current roster.' },
-    { term: 'Cloud Sync', definition: 'Optional feature that backs up data to Vercel Blob storage for cross-device access and disaster recovery.' },
+    { term: 'Cloud Sync', definition: 'Saves every change to the private cloud database so all users and devices share the same data.' },
   ],
 };
 
@@ -840,6 +881,7 @@ export default function DutyRoster() {
     gender: '' as '' | 'Male' | 'Female',
     facultyShift: '' as '' | 'Morning' | 'Day',
     birthYear: '',
+    joiningDate: '',
     email: ''
   });
   const [newFacultyForm, setNewFacultyForm] = useState({
@@ -859,6 +901,17 @@ export default function DutyRoster() {
   const [retireDateInput, setRetireDateInput] = useState('');
   const [newUnavailableDateInput, setNewUnavailableDateInput] = useState('');
   const [directorySortBy, setDirectorySortBy] = useState<FacultySortBy>('name');
+  const [directoryType, setDirectoryType] = useState<string>('all');
+  const [directoryStatus, setDirectoryStatus] = useState<'active' | 'retired' | 'all'>('active');
+  const [directoryView, setDirectoryView] = useState<'table' | 'cards'>('table');
+  const [adminSection, setAdminSection] = useState<AdminSection>('overview');
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
+  const [activityNext, setActivityNext] = useState<number | null>(null);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityError, setActivityError] = useState('');
+  const [activityFilter, setActivityFilter] = useState<{ action: string; q: string }>({ action: '', q: '' });
+  const [systemDark, setSystemDark] = useState(true);
   const [directorySortOrder, setDirectorySortOrder] = useState<SortOrder>('asc');
   
   // Roster states
@@ -881,7 +934,7 @@ export default function DutyRoster() {
   const [supervisorRatePerHour, setSupervisorRatePerHour] = useState(0);
   const [remunerationSelectedDates, setRemunerationSelectedDates] = useState<string[]>([]);
   const [dataVersion, setDataVersion] = useState(0);
-  const [theme, setTheme] = useState('dark');
+  const [theme, setTheme] = useState('system');
   const [availableSortBy, setAvailableSortBy] = useState<FacultySortBy>('name');
   const [availableSortOrder, setAvailableSortOrder] = useState<SortOrder>('asc');
   const [availableSearchOpen, setAvailableSearchOpen] = useState(false);
@@ -902,11 +955,9 @@ export default function DutyRoster() {
   const [session, setSession] = useState<{ email: string; name?: string; role: Role; roleLabel: string; facultyId?: string } | null>(null);
   const userRole: Role | null = session?.role ?? null;
   const [settings, setSettings] = useState<CollegeSettings>(DEFAULT_SETTINGS);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState<CollegeSettings>(DEFAULT_SETTINGS);
-  const [settingsTab, setSettingsTab] = useState<'college' | 'rooms' | 'shifts' | 'rules' | 'pay' | 'users'>('college');
   const [settingsMessage, setSettingsMessage] = useState('');
-  const [usersState, setUsersState] = useState<{ users: AppUser[]; adminEmails: string[]; storageReady: boolean } | null>(null);
+  const [usersState, setUsersState] = useState<{ users: AppUser[]; youAreOwner?: boolean; storageReady: boolean } | null>(null);
   const [newUser, setNewUser] = useState<{ email: string; role: Exclude<Role, 'teacher'>; name: string }>({ email: '', role: 'committee', name: '' });
   const [toolNotice, setToolNotice] = useState<{
     tone: 'success' | 'error' | 'warning' | 'info';
@@ -1008,9 +1059,14 @@ export default function DutyRoster() {
     setActiveRooms(settings.rooms);
   }, [settings.rooms]);
 
-  // Don't-pair list: shared (encrypted) between Admin and Exam in-charge via the server.
+  // Don't-pair list: kept encrypted on the server. Admin edits it; Exam in-charge and
+  // Exam Committee members can see it. Nobody else gets it, not even a cached copy.
   useEffect(() => {
-    if (!can(userRole, 'dontPairs')) return;
+    if (!userRole) return;
+    if (!can(userRole, 'dontPairs')) {
+      if (getAvoidPairs().length) { saveAvoidPairs([]); setAvoidPairs([]); }
+      return;
+    }
     fetch('/api/dont-pairs', { cache: 'no-store', credentials: 'include' })
       .then(r => (r.ok ? r.json() : null))
       .then(body => {
@@ -1018,7 +1074,7 @@ export default function DutyRoster() {
         if (Array.isArray(body.pairs)) {
           saveAvoidPairs(body.pairs);
           setAvoidPairs(getAvoidPairs());
-        } else if (body.storageReady && getAvoidPairs().length > 0) {
+        } else if (body.storageReady && can(userRole, 'manageDontPairs') && getAvoidPairs().length > 0) {
           // First run: move this browser's list to the server.
           void fetch('/api/dont-pairs', {
             method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
@@ -1067,6 +1123,31 @@ export default function DutyRoster() {
     return clashes;
   };
 
+  // Special duty arrangements set by the Admin (reason kept private in dutyNote).
+  const arrangementIssue = (name: string, roomSize: number | 'supervisor'): string => {
+    const f = facultyByName.get(name);
+    if (!f?.dutyRule) return '';
+    const min = f.minGroupSize || 4;
+    if (f.dutyRule === 'never') return `${name} is marked "not for exam duty".`;
+    if (roomSize === 'supervisor') return `${name} should only be placed as an invigilator in a room with ${min} or more invigilators, not as supervisor.`;
+    if (roomSize < min) return `${name} should only be placed in a room with ${min} or more invigilators (this room has ${roomSize}).`;
+    return '';
+  };
+  const arrangementIssuesNow = (): string[] => {
+    const out: string[] = [];
+    const scan = (shift: 1 | 2, rooms: Room[], sup: string) => {
+      if (sup) { const m = arrangementIssue(sup, 'supervisor'); if (m) out.push(`Shift ${shift}: ${m}`); }
+      rooms.forEach(r => r.slots.forEach(sl => {
+        if (!sl.facultyName) return;
+        const m = arrangementIssue(sl.facultyName, r.slots.length);
+        if (m) out.push(`Shift ${shift}, Room ${r.roomNo || '?'}: ${m}`);
+      }));
+    };
+    if (shiftMode !== 'afternoon') scan(1, rooms1, super1);
+    if (shiftMode !== 'forenoon') scan(2, rooms2, super2);
+    return out;
+  };
+
   const updateAvoidPairs = (next: AvoidPair[]) => {
     saveAvoidPairs(next);
     setAvoidPairs(getAvoidPairs());
@@ -1085,6 +1166,16 @@ export default function DutyRoster() {
   const removeAvoidPair = (idA: string, idB: string) => {
     if (!requireAdminMode('Editing the Don\'t-pair list')) return;
     updateAvoidPairs(avoidPairs.filter(p => !((p.a === idA && p.b === idB) || (p.a === idB && p.b === idA))));
+  };
+
+  const setFacultyArrangement = (faculty: Faculty, patch: Partial<Pick<Faculty, 'dutyRule' | 'dutyNote' | 'minGroupSize'>>) => {
+    if (!requireAdminMode('Changing duty exemption')) return;
+    const updated = updateFacultyRecord(faculty.id, patch);
+    if (!updated) return;
+    setSelectedFaculty(updated);
+    setAvailableFaculty(getAvailableFacultyByDate(selectedDate, getAllFaculty()));
+    setDataVersion(v => v + 1);
+    void syncBackupToBlob(['faculty']);
   };
 
   const setFacultyExempt = (faculty: Faculty, exempt: boolean) => {
@@ -1108,7 +1199,7 @@ export default function DutyRoster() {
     void syncBackupToBlob(['faculty']);
   };
 
-  const FULL_ADMIN_ACTIONS = ['Adding faculty', 'Changing duty exemption', 'Changing retirement status', 'Downloading backup',
+  const FULL_ADMIN_ACTIONS = ['Editing the Don', 'Adding faculty', 'Changing duty exemption', 'Changing retirement status', 'Downloading backup',
     'Editing faculty', 'Import backup', 'Import faculty JSON', 'Reset All Data', 'Restoring backup', 'Saving faculty changes', 'Updating exam committee'];
   const requireAdminMode = (actionLabel = 'This action') => {
     const adminOnly = FULL_ADMIN_ACTIONS.some(l => actionLabel.startsWith(l));
@@ -1119,13 +1210,13 @@ export default function DutyRoster() {
     return false;
   };
 
-  const syncBackupToBlob = async (sections: BackupSection[] = ['duties', 'history', 'faculty']) => {
+  const syncBackupToBlob = async (sections: BackupSection[] = ['duties', 'history', 'faculty'], reason?: 'restore' | 'reset-date' | 'reset-all' | 'faculty-import') => {
     if (!isAdminMode) {
       setBlobSyncStatus({ state: 'idle', message: 'Viewer mode: cloud sync is read-only' });
       return;
     }
     try {
-      setBlobSyncStatus({ state: 'syncing', message: 'Syncing changes to Blob...' });
+      setBlobSyncStatus({ state: 'syncing', message: 'Saving to the cloud…' });
       const now = new Date().toISOString();
       const localMeta = getLocalBackupMeta();
       if (sections.includes('duties')) localMeta.duties = now;
@@ -1137,12 +1228,14 @@ export default function DutyRoster() {
         faculty: ReturnType<typeof getAllFaculty>;
         _meta: BackupMeta;
         _baseVersion?: number;
+        _reason?: string;
       } = {
         duties: getAllDutyAssignments(),
         history: getAllDutyHistory(),
         faculty: getAllFaculty(),
         _meta: localMeta,
-        _baseVersion: getCloudVersion()
+        _baseVersion: getCloudVersion(),
+        ...(reason ? { _reason: reason } : {})
       };
       const response = await fetch(BLOB_BACKUP_API, {
         method: 'PUT',
@@ -1297,7 +1390,7 @@ export default function DutyRoster() {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
-    if (tab === 'dashboard' || tab === 'roster' || tab === 'directory' || tab === 'about') {
+    if (tab === 'dashboard' || tab === 'roster' || tab === 'directory' || tab === 'about' || tab === 'admin') {
       setViewMode(tab);
     }
   }, []);
@@ -1317,6 +1410,14 @@ export default function DutyRoster() {
           return;
         }
         setSession(payload);
+        try {
+          if (!sessionStorage.getItem('vic_visit_logged')) {
+            sessionStorage.setItem('vic_visit_logged', '1');
+            reportActivity('visit');
+          }
+        } catch {
+          // private mode
+        }
       } catch {
         setSession(null);
       }
@@ -1342,7 +1443,13 @@ export default function DutyRoster() {
   useEffect(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem('vic_theme') : null;
     if (saved) setTheme(saved);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    setSystemDark(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
   }, []);
+  const resolvedTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -1517,14 +1624,22 @@ export default function DutyRoster() {
     [selectedDate, showAllFaculty, allFaculty, hasMounted]
   );
 
-  const departments = ['all', ...Array.from(new Set(allFaculty.map(f => f.department).filter(Boolean)))];
+  const departments = ['all', ...Array.from(new Set(allFaculty.map(f => f.department).filter(Boolean))).sort((a, b) => a.localeCompare(b))];
+  const facultyTypeOf = (f: Faculty) => {
+    const d = normalizeDesignation(f.designation || '');
+    return (FACULTY_TYPES as readonly string[]).includes(d) ? d : 'Other';
+  };
+  const isRetiredNow = (f: Faculty) => isFacultyRetiredOn(f, todayISO());
 
   const filteredFaculty = allFaculty.filter(faculty => {
-    const matchesSearch = faculty.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         faculty.department.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         faculty.designation.toLowerCase().includes(searchTerm.toLowerCase());
+    const q = searchTerm.trim().toLowerCase();
+    const matchesSearch = !q || [faculty.name, faculty.department, faculty.designation, faculty.id, faculty.shortName || '']
+      .some(v => (v || '').toLowerCase().includes(q));
     const matchesDepartment = selectedDepartment === 'all' || faculty.department === selectedDepartment;
-    return matchesSearch && matchesDepartment;
+    const matchesType = directoryType === 'all' || facultyTypeOf(faculty) === directoryType;
+    const retired = isRetiredNow(faculty);
+    const matchesStatus = directoryStatus === 'all' || (directoryStatus === 'retired' ? retired : !retired);
+    return matchesSearch && matchesDepartment && matchesType && matchesStatus;
   });
 
   const sortFacultyList = (
@@ -1544,6 +1659,8 @@ export default function DutyRoster() {
       if (sortBy === 'fid') result = byText(a.fid || '', b.fid || '');
       if (sortBy === 'shift') result = byText(getFacultyShiftLabel(a) || '', getFacultyShiftLabel(b) || '');
       if (sortBy === 'dutyCount') result = byNumber(a.dutyCount || 0, b.dutyCount || 0);
+      if (sortBy === 'age') result = byNumber(b.birthYear || 9999, a.birthYear || 9999);
+      if (sortBy === 'joining') result = byText(a.joiningDate || '9999', b.joiningDate || '9999');
       if (result === 0) result = byText(a.name, b.name);
       return result * direction;
     });
@@ -1805,7 +1922,7 @@ export default function DutyRoster() {
     });
     return names;
   })();
-  const activeFaculty = allFaculty.filter(f => !f.retired && !f.dutyExempt);
+  const activeFaculty = allFaculty.filter(f => !f.retired && !f.dutyExempt && f.dutyRule !== 'never');
   const facultyByLoad = [...activeFaculty].sort((a, b) => (b.dutyCount || 0) - (a.dutyCount || 0));
   const maxDutyCount = facultyByLoad[0]?.dutyCount || 1;
   const dutyCounts = activeFaculty.map(f => f.dutyCount || 0);
@@ -2211,6 +2328,15 @@ export default function DutyRoster() {
         };
       });
 
+    // Special arrangements (e.g. "not for duty", "only in rooms of 4+").
+    {
+      const sizeOf = (sh: 1 | 2, rId: number) => ((sh === 1 ? nextRooms1 : nextRooms2).find(r => r.id === rId)?.slots.length) || 0;
+      const issues = [arrangementIssue(facultyName, sizeOf(shift, roomId))];
+      if (swapName && item.sourceRoomId !== undefined && item.sourceShift) issues.push(arrangementIssue(swapName, sizeOf(item.sourceShift as 1 | 2, item.sourceRoomId)));
+      const msgs = issues.filter(Boolean);
+      if (msgs.length && !window.confirm(`${msgs.join('\n')}\n\nPlace anyway?`)) return;
+    }
+
     // "Do not pair" check for each person who ends up in a new room.
     if (isAdminMode) {
       const clashesFor = (person: string, rooms: Room[], rId: number, sId: string) => {
@@ -2307,7 +2433,7 @@ export default function DutyRoster() {
       rooms2,
       super1,
       super2,
-      candidates: availableFaculty.filter(f => !f.dutyExempt),
+      candidates: availableFaculty.filter(f => !f.dutyExempt && f.dutyRule !== 'never'),
       pastLoad,
       pastSupervisorLoad,
       affinity: buildAffinity(allAssignments, selectedDate),
@@ -2358,6 +2484,10 @@ export default function DutyRoster() {
   };
 
   const handleSupervisorChange = (shift: 1 | 2, value: string) => {
+    if (value) {
+      const issue = arrangementIssue(value, 'supervisor');
+      if (issue && !window.confirm(`${issue}\n\nMake supervisor anyway?`)) return;
+    }
     if (shift === 1) {
       if (!value) {
         setSuper1('');
@@ -2552,6 +2682,7 @@ export default function DutyRoster() {
   };
 
   const downloadRosterCsv = () => {
+    reportActivity('export', { kind: 'roster CSV' });
     const assignments = getAllDutyAssignments();
     if (!assignments.length) {
       const message = 'No saved rosters found. Save at least one roster before exporting CSV.';
@@ -2619,6 +2750,7 @@ export default function DutyRoster() {
   };
 
   const downloadRemunerationCsv = () => {
+    reportActivity('export', { kind: 'remuneration CSV' });
     if (!validateRemunerationReportRequest()) return;
 
     const header = ['Faculty Name', 'Department', 'Designation', 'Duty Count', 'Duty Hours', 'Rate/Hour', 'Amount'];
@@ -2652,6 +2784,7 @@ export default function DutyRoster() {
   };
 
   const downloadRemunerationWord = () => {
+    reportActivity('export', { kind: 'remuneration Word' });
     if (!validateRemunerationReportRequest()) return;
 
     const escapeHtml = (value: string) =>
@@ -2740,6 +2873,7 @@ export default function DutyRoster() {
   };
 
   const downloadRemunerationPdf = async () => {
+    reportActivity('export', { kind: 'remuneration PDF' });
     if (!validateRemunerationReportRequest()) return;
     const { jsPDF } = await import('jspdf');
 
@@ -2868,7 +3002,7 @@ export default function DutyRoster() {
     setAvailableFaculty(getAvailableFacultyByDate(selectedDate, getAllFaculty()));
     setDataVersion(v => v + 1);
     setToolNotice({ tone: 'success', message: `Reset completed for ${selectedDate}.` });
-    void syncBackupToBlob(['duties', 'history', 'faculty']);
+    void syncBackupToBlob(['duties', 'history', 'faculty'], 'reset-date');
   };
 
   const handleResetAll = () => {
@@ -2882,7 +3016,7 @@ export default function DutyRoster() {
     setAvailableFaculty(getAvailableFacultyByDate(selectedDate, getAllFaculty()));
     setDataVersion(v => v + 1);
     setToolNotice({ tone: 'success', message: 'All roster and duty-count data has been reset.' });
-    void syncBackupToBlob(['duties', 'history', 'faculty']);
+    void syncBackupToBlob(['duties', 'history', 'faculty'], 'reset-all');
   };
 
   const startEditFaculty = () => {
@@ -2899,6 +3033,7 @@ export default function DutyRoster() {
       gender: selectedFaculty.gender || '',
       facultyShift: getFacultyShiftLabel(selectedFaculty),
       birthYear: selectedFaculty.birthYear ? String(selectedFaculty.birthYear) : '',
+      joiningDate: selectedFaculty.joiningDate || '',
       email: selectedFaculty.email || ''
     });
     setUnavailableDateInput('');
@@ -2919,13 +3054,14 @@ export default function DutyRoster() {
     }
     const updated = updateFacultyRecord(selectedFaculty.id, {
       department: facultyEdit.department.trim(),
-      designation: facultyEdit.designation.trim(),
+      designation: normalizeDesignation(facultyEdit.designation),
       fid: formatFidDays(parseFidDays(facultyEdit.fid)),
       shortName: facultyEdit.shortName.trim() || undefined,
       unavailable: formatUnavailableDates(parseUnavailableDates(facultyEdit.unavailable)) || undefined,
       gender: facultyEdit.gender || undefined,
       facultyShift: facultyEdit.facultyShift || undefined,
       birthYear: /^(19|20)\d{2}$/.test(facultyEdit.birthYear.trim()) ? parseInt(facultyEdit.birthYear.trim(), 10) : undefined,
+      joiningDate: /^\d{4}-\d{2}-\d{2}$/.test(facultyEdit.joiningDate) ? facultyEdit.joiningDate : undefined,
       email: facultyEdit.email.trim().toLowerCase() || undefined
     });
     if (!updated) {
@@ -3129,189 +3265,729 @@ export default function DutyRoster() {
     }
   };
 
-  const renderSettingsPanel = () => {
-    if (!settingsOpen) return null;
+  // ---------- Admin console (Admin only) ----------
+  const ADMIN_SECTIONS: { id: AdminSection; label: string; group: string; icon: React.ReactNode; hint: string }[] = [
+    { id: 'overview', label: 'Overview', group: 'Admin', icon: <LayoutDashboard size={16} />, hint: 'Status of the app and recent activity.' },
+    { id: 'activity', label: 'Activity log', group: 'Admin', icon: <Activity size={16} />, hint: 'Who signed in, saved, printed or downloaded, and when.' },
+    { id: 'users', label: 'Users & roles', group: 'Admin', icon: <UserCog size={16} />, hint: 'Who may use the app and what they may do.' },
+    { id: 'dontpairs', label: 'Don’t-pair list', group: 'Admin', icon: <Shield size={16} />, hint: 'Colleagues who should not share an exam room. Confidential.' },
+    { id: 'college', label: 'College', group: 'Configuration', icon: <Building2 size={16} />, hint: 'Names printed on charts and reports.' },
+    { id: 'rooms', label: 'Rooms', group: 'Configuration', icon: <DoorOpen size={16} />, hint: 'Exam rooms, their usual capacity and floor.' },
+    { id: 'shifts', label: 'Shifts', group: 'Configuration', icon: <Clock size={16} />, hint: 'Shift names and default times.' },
+    { id: 'rules', label: 'Allotment rules', group: 'Configuration', icon: <ListChecks size={16} />, hint: 'Rules that Smart Fill follows and warns about.' },
+    { id: 'pay', label: 'Remuneration', group: 'Configuration', icon: <IndianRupee size={16} />, hint: 'Default hourly rates for reports.' },
+    { id: 'data', label: 'Data & backups', group: 'Data', icon: <Database size={16} />, hint: 'Back up, restore, import faculty and reset.' }
+  ];
+
+  const ACTIVITY_LABELS: Record<string, { label: string; tone: string }> = {
+    login: { label: 'Signed in', tone: 'emerald' },
+    'login-denied': { label: 'Sign-in refused', tone: 'rose' },
+    logout: { label: 'Signed out', tone: 'slate' },
+    visit: { label: 'Opened app', tone: 'slate' },
+    'roster-save': { label: 'Saved roster', tone: 'blue' },
+    'roster-delete': { label: 'Deleted roster', tone: 'rose' },
+    restore: { label: 'Restored backup', tone: 'amber' },
+    reset: { label: 'Reset data', tone: 'rose' },
+    'faculty-change': { label: 'Changed faculty', tone: 'violet' },
+    'settings-save': { label: 'Changed settings', tone: 'violet' },
+    'users-change': { label: 'Changed users', tone: 'violet' },
+    'dontpairs-change': { label: 'Changed Don’t list', tone: 'violet' },
+    print: { label: 'Printed / shared', tone: 'cyan' },
+    export: { label: 'Downloaded', tone: 'cyan' }
+  };
+
+  const formatActivityDetail = (item: ActivityItem) => {
+    const d = item.detail || {};
+    const fmtDate = (x: unknown) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)
+      ? formatISODateLocal(x, 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : String(x));
+    const dates = (v: unknown) => {
+      const list = Array.isArray(v) ? v : [];
+      if (!list.length) return '';
+      return list.length > 4 ? `${list.slice(0, 4).map(fmtDate).join(', ')} and ${list.length - 4} more` : list.map(fmtDate).join(', ');
+    };
+    switch (item.action) {
+      case 'login': return `with ${d.method || 'Google'}`;
+      case 'login-denied': return String(d.reason || '');
+      case 'visit': return d.page ? String(d.page) : '';
+      case 'roster-save': return dates(d.dates);
+      case 'roster-delete': return dates(d.dates);
+      case 'reset': return `${d.scope || ''}${Array.isArray(d.dates) && d.dates.length ? ` · ${dates(d.dates)}` : ''}`;
+      case 'restore': return `${d.duties ?? 0} saved dates, ${d.faculty ?? 0} faculty`;
+      case 'faculty-change': return [d.import ? 'imported file' : '', d.added ? `${d.added} added` : '', d.changed ? `${d.changed} changed` : '', d.removed ? `${d.removed} removed` : ''].filter(Boolean).join(', ');
+      case 'users-change': return [
+        ...(Array.isArray(d.added) ? d.added.map((x: string) => `added ${x}`) : []),
+        ...(Array.isArray(d.removed) ? d.removed.map((x: string) => `removed ${x}`) : []),
+        ...(Array.isArray(d.roleChanged) ? d.roleChanged.map((x: string) => `${x}`) : [])
+      ].join('; ');
+      case 'dontpairs-change': return `${d.was ?? 0} → ${d.pairs ?? 0} pairs`;
+      case 'print': return [d.kind, d.date ? fmtDate(d.date) : ''].filter(Boolean).join(' · ');
+      case 'export': return String(d.kind || '');
+      default: return '';
+    }
+  };
+
+  const relativeTime = (iso: string) => {
+    const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (diff < 60) return 'just now';
+    if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
+    if (diff < 86400 * 7) return `${Math.floor(diff / 86400)} d ago`;
+    return new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+
+  const loadActivity = async (reset = true, filter = activityFilter) => {
+    setActivityLoading(true);
+    setActivityError('');
+    try {
+      const params = new URLSearchParams({ limit: '100' });
+      if (filter.action) params.set('action', filter.action);
+      if (filter.q.trim()) params.set('q', filter.q.trim());
+      if (!reset && activityNext) params.set('before', String(activityNext));
+      const res = await fetch(`/api/activity?${params.toString()}`, { cache: 'no-store', credentials: 'include' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
+      setActivityItems(prev => (reset ? body.items : [...prev, ...body.items]));
+      setActivityNext(body.next ?? null);
+    } catch (e: any) {
+      setActivityError(e.message || 'Could not load the activity log.');
+    } finally {
+      setActivityLoading(false);
+    }
+  };
+
+  const downloadActivityCsv = () => {
+    const q = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [['Time', 'Person', 'Email', 'Role', 'Action', 'Details', 'Device', 'Place', 'IP']];
+    activityItems.forEach(i => rows.push([
+      new Date(i.at).toLocaleString('en-GB'), i.name, i.email, ROLE_LABELS[i.role as Role] || i.role,
+      ACTIVITY_LABELS[i.action]?.label || i.action, formatActivityDetail(i), i.device, i.place, i.ip
+    ]));
+    const blob = new Blob([rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `activity-log-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+
+  const openAdmin = (section: AdminSection = 'overview') => {
+    if (!can(userRole, 'manageSettings')) return;
+    setSettingsDraft(normalizeSettings(settings));
+    setSettingsMessage('');
+    setAdminSection(section);
+    setViewMode('admin');
+    if ((section === 'users' || section === 'overview') && !usersState) void loadUsersList();
+    if (section === 'activity' || section === 'overview') void loadActivity(true);
+  };
+  const openSettings = () => openAdmin('college');
+
+  // Opened straight at ?tab=admin: load what the console needs once the role is known.
+  const adminBootRef = useRef(false);
+  useEffect(() => {
+    if (viewMode !== 'admin' || !can(userRole, 'manageSettings') || adminBootRef.current) return;
+    adminBootRef.current = true;
+    setSettingsDraft(normalizeSettings(settings));
+    if (!usersState) void loadUsersList();
+    if (!activityItems.length) void loadActivity(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode, userRole]);
+
+  const goAdminSection = (section: AdminSection) => {
+    setAdminSection(section);
+    setSettingsMessage('');
+    if (section === 'users' && !usersState) void loadUsersList();
+    if ((section === 'activity' || section === 'overview') && activityItems.length === 0) void loadActivity(true);
+  };
+
+  const settingsDirty = JSON.stringify(normalizeSettings(settingsDraft)) !== JSON.stringify(normalizeSettings(settings));
+
+  const toneClass = (tone: string) => ({
+    emerald: 'tone-emerald', rose: 'tone-rose', amber: 'tone-amber', violet: 'tone-violet', cyan: 'tone-cyan', blue: 'tone-blue'
+  } as Record<string, string>)[tone] || 'tone-slate';
+
+  const renderActivityTable = (items: ActivityItem[], compact = false) => (
+    <>
+    <ul className="md:hidden divide-y divide-slate-200 rounded-lg border border-slate-200">
+      {items.map(i => {
+        const meta = ACTIVITY_LABELS[i.action] || { label: i.action, tone: 'slate' };
+        const detail = formatActivityDetail(i);
+        return (
+          <li key={`m-${i.id}`} className="px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className={`tone-badge ${toneClass(meta.tone)}`}>{meta.label}</span>
+              <span className="text-xs text-slate-500" title={new Date(i.at).toLocaleString('en-GB')}>{relativeTime(i.at)}</span>
+            </div>
+            <div className="text-sm text-slate-800 font-medium mt-1 truncate">{i.name || i.email || '—'}</div>
+            <div className="text-xs text-slate-500 truncate">{[i.name ? i.email : '', ROLE_LABELS[i.role as Role] || i.role].filter(Boolean).join(' · ')}</div>
+            {detail && <div className="text-xs text-slate-600 mt-1">{detail}</div>}
+            {!compact && (i.device || i.place) && <div className="text-[11px] text-slate-400 mt-1">{[i.device, i.place].filter(Boolean).join(' · ')}</div>}
+          </li>
+        );
+      })}
+    </ul>
+    <div className="hidden md:block overflow-x-auto rounded-lg border border-slate-200">
+      <table className="min-w-full text-sm admin-table">
+        <thead>
+          <tr>
+            <th className="text-left">When</th>
+            <th className="text-left">Who</th>
+            <th className="text-left">What</th>
+            {!compact && <th className="text-left">Device</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map(i => {
+            const meta = ACTIVITY_LABELS[i.action] || { label: i.action, tone: 'slate' };
+            const detail = formatActivityDetail(i);
+            return (
+              <tr key={i.id}>
+                <td className="whitespace-nowrap align-top" title={new Date(i.at).toLocaleString('en-GB')}>
+                  <div className="text-slate-800">{relativeTime(i.at)}</div>
+                  {!compact && <div className="text-xs text-slate-500">{new Date(i.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>}
+                </td>
+                <td className="align-top min-w-[160px]">
+                  <div className="text-slate-800 font-medium">{i.name || i.email || '—'}</div>
+                  <div className="text-xs text-slate-500">{i.name ? i.email : ''}{i.role ? `${i.name ? ' · ' : ''}${ROLE_LABELS[i.role as Role] || i.role}` : ''}</div>
+                </td>
+                <td className="align-top">
+                  <span className={`tone-badge ${toneClass(meta.tone)}`}>{meta.label}</span>
+                  {detail && <div className="text-xs text-slate-500 mt-1 max-w-md">{detail}</div>}
+                </td>
+                {!compact && (
+                  <td className="align-top text-xs text-slate-500 whitespace-nowrap">
+                    <div>{i.device}</div>
+                    <div>{[i.place, i.ip].filter(Boolean).join(' · ')}</div>
+                  </td>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+    </>
+  );
+
+  const renderAdminBody = () => {
     const d = settingsDraft;
     const setD = (fn: (prev: CollegeSettings) => CollegeSettings) => setSettingsDraft(prev => fn(prev));
     const input = 'w-full px-3 py-2 border border-slate-300 rounded-lg text-sm';
     const label = 'block text-xs font-medium text-slate-600 mb-1';
-    const tabs: { id: typeof settingsTab; label: string }[] = [
-      { id: 'college', label: 'College' }, { id: 'rooms', label: 'Rooms' }, { id: 'shifts', label: 'Shifts' },
-      { id: 'rules', label: 'Rules' }, { id: 'pay', label: 'Remuneration' }, { id: 'users', label: 'Users & roles' }
-    ];
-    return (
-      <div className="fixed inset-0 z-[80] bg-slate-950/70 backdrop-blur-sm flex items-stretch sm:items-center justify-center sm:p-4">
-        <div className="w-full sm:max-w-3xl theme-card sm:rounded-xl border border-slate-200 shadow-2xl flex flex-col max-h-screen sm:max-h-[90vh]">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2"><Shield size={18} />College settings</h3>
-            <button type="button" onClick={() => setSettingsOpen(false)} className="p-2 rounded-lg hover:bg-slate-100" aria-label="Close"><X size={18} /></button>
+    const allFac = getAllFaculty();
+    const activeFac = allFac.filter(f => !isFacultyRetiredOn(f, todayISO()));
+    const lastSave = activityItems.find(i => i.action === 'roster-save');
+
+    switch (adminSection) {
+      case 'overview':
+        return (
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {[
+                { k: 'Active faculty', v: activeFac.length, s: `${allFac.length - activeFac.length} retired` },
+                { k: 'Saved exam dates', v: savedAssignments.length, s: savedAssignments[0] ? `latest ${formatISODateLocal(savedAssignments[0].date, 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}` : 'none yet' },
+                { k: 'App users', v: usersState ? usersState.users.length : '…', s: 'plus teachers by email' },
+                { k: 'Faculty with email', v: allFac.filter(f => f.email).length, s: 'can see own duties' }
+              ].map(c => (
+                <div key={c.k} className="theme-panel rounded-xl p-4">
+                  <div className="text-xs font-medium text-slate-500">{c.k}</div>
+                  <div className="text-2xl font-semibold text-slate-900 mt-1 tabular-nums">{c.v}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">{c.s}</div>
+                </div>
+              ))}
+            </div>
+            <div className="grid lg:grid-cols-2 gap-3">
+              <div className="theme-panel rounded-xl p-4">
+                <div className="text-sm font-semibold text-slate-900 flex items-center gap-2"><Database size={15} />Storage</div>
+                <p className="text-sm text-slate-600 mt-2">
+                  Data is kept in this college&apos;s private Cloudflare D1 database, encrypted. Each signed-in browser keeps a working copy.
+                </p>
+                <div className="text-xs text-slate-500 mt-2">Cloud status: {blobSyncStatus.message}</div>
+              </div>
+              <div className="theme-panel rounded-xl p-4">
+                <div className="text-sm font-semibold text-slate-900 flex items-center gap-2"><Save size={15} />Last roster save</div>
+                <p className="text-sm text-slate-600 mt-2">
+                  {lastSave ? <>{lastSave.name || lastSave.email}, {relativeTime(lastSave.at)} — {formatActivityDetail(lastSave)}</> : 'No saves in the recent log.'}
+                </p>
+              </div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-semibold text-slate-900">Recent activity</h3>
+                <button type="button" onClick={() => goAdminSection('activity')} className="text-sm text-blue-700 hover:underline inline-flex items-center gap-1">
+                  Full log <ChevronRight size={14} />
+                </button>
+              </div>
+              {activityError ? <p className="text-sm text-rose-600">{activityError}</p>
+                : activityItems.length === 0 ? <p className="text-sm text-slate-500">{activityLoading ? 'Loading…' : 'Nothing logged yet.'}</p>
+                : renderActivityTable(activityItems.slice(0, 8), true)}
+            </div>
           </div>
-          <div className="px-3 sm:px-5 pt-3 flex gap-1 overflow-x-auto border-b border-slate-200">
-            {tabs.map(t => (
-              <button key={t.id} type="button"
-                onClick={() => { setSettingsTab(t.id); setSettingsMessage(''); if (t.id === 'users' && !usersState) void loadUsersList(); }}
-                className={`px-3 py-2 text-sm rounded-t-lg whitespace-nowrap ${settingsTab === t.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}>
-                {t.label}
+        );
+
+      case 'activity':
+        return (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  className="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-lg text-sm"
+                  placeholder="Search name, email or date…"
+                  value={activityFilter.q}
+                  onChange={e => setActivityFilter(f => ({ ...f, q: e.target.value }))}
+                  onKeyDown={e => { if (e.key === 'Enter') void loadActivity(true); }}
+                />
+              </div>
+              <select
+                className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                value={activityFilter.action}
+                onChange={e => { const next = { ...activityFilter, action: e.target.value }; setActivityFilter(next); void loadActivity(true, next); }}
+              >
+                <option value="">All actions</option>
+                {Object.entries(ACTIVITY_LABELS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+              </select>
+              <button type="button" onClick={() => void loadActivity(true)} className="btn-secondary"><RefreshCw size={14} />Refresh</button>
+              <button type="button" onClick={downloadActivityCsv} disabled={!activityItems.length} className="btn-secondary"><Download size={14} />CSV</button>
+            </div>
+            {activityError && <p className="text-sm text-rose-600">{activityError}</p>}
+            {activityItems.length === 0 && !activityLoading && !activityError
+              ? <p className="text-sm text-slate-500">No matching activity.</p>
+              : renderActivityTable(activityItems)}
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>Showing {activityItems.length} entries. Entries older than about 13 months are removed automatically.</span>
+              {activityNext && (
+                <button type="button" disabled={activityLoading} onClick={() => void loadActivity(false)} className="btn-secondary">
+                  {activityLoading ? 'Loading…' : 'Load older'}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+
+      case 'users':
+        return (
+          <div className="space-y-5 text-sm">
+            <div className="grid sm:grid-cols-2 gap-2">
+              {ROLES.map(r => (
+                <div key={r} className="theme-panel rounded-lg px-3 py-2">
+                  <div className="font-semibold text-slate-900 text-sm">{ROLE_LABELS[r]}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    {r === 'admin' ? 'Everything, including this admin area, users and faculty records.'
+                      : r === 'exam-incharge' ? 'Makes and saves duty charts, Smart Fill and the Don’t list.'
+                      : r === 'committee' ? 'Sees and prints all charts and reports; cannot edit.'
+                      : 'Sees only their own duties. Add their Google email to their faculty record.'}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {!usersState ? <p className="text-slate-500">Loading…</p> : (
+              <>
+                {!usersState.storageReady && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 text-amber-800 p-3 text-xs">
+                    The server needs the BACKUP_ENCRYPTION_KEY secret before users can be saved (see SETUP.md).
+                  </div>
+                )}
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="min-w-full text-sm admin-table">
+                    <thead><tr><th className="text-left">Person</th><th className="text-left w-56">Role</th><th className="w-12" /></tr></thead>
+                    <tbody>
+                      {usersState.users.length === 0 && (
+                        <tr><td colSpan={3} className="text-slate-500">No users added yet. Teachers don&apos;t need to be added here.</td></tr>
+                      )}
+                      {usersState.users.map(u => (
+                        <tr key={u.email}>
+                          <td>
+                            <div className="font-medium text-slate-800">{u.name || u.email}</div>
+                            {u.name && <div className="text-xs text-slate-500">{u.email}</div>}
+                          </td>
+                          <td>
+                            <select value={u.role} className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-sm"
+                              onChange={e => void saveUsersList(usersState.users.map(x => x.email === u.email ? { ...x, role: e.target.value as AppUser['role'] } : x))}>
+                              {ROLES.filter(r => r !== 'teacher').map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                            </select>
+                          </td>
+                          <td className="text-right">
+                            <button type="button" className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50" aria-label={`Remove ${u.email}`}
+                              onClick={() => { if (window.confirm(`Remove ${u.email}? They will lose access at once.`)) void saveUsersList(usersState.users.filter(x => x.email !== u.email)); }}>
+                              <Trash2 size={15} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="theme-panel rounded-lg p-3">
+                  <div className="text-xs font-semibold text-slate-700 mb-2">Add a person</div>
+                  <div className="grid sm:grid-cols-[2fr_1.3fr_1.3fr_auto] gap-2">
+                    <input className={input} type="email" placeholder="Google email" value={newUser.email} onChange={e => setNewUser(v => ({ ...v, email: e.target.value }))} />
+                    <input className={input} placeholder="Name (optional)" value={newUser.name} onChange={e => setNewUser(v => ({ ...v, name: e.target.value }))} />
+                    <select className={input} value={newUser.role} onChange={e => setNewUser(v => ({ ...v, role: e.target.value as AppUser['role'] }))}>
+                      {ROLES.filter(r => r !== 'teacher').map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                    </select>
+                    <button type="button" disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(newUser.email.trim())}
+                      onClick={() => { void saveUsersList([...usersState.users, { email: newUser.email.trim().toLowerCase(), role: newUser.role, name: newUser.name.trim() || undefined }]); setNewUser({ email: '', role: 'committee', name: '' }); }}
+                      className="btn-primary"><Plus size={15} />Add</button>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500 flex items-start gap-1.5">
+                  <EyeOff size={13} className="mt-0.5 shrink-0" />
+                  Owner accounts set on the server are never listed or sent to any browser{usersState.youAreOwner ? ' — yours is one of them' : ''}.
+                </p>
+              </>
+            )}
+          </div>
+        );
+
+      case 'dontpairs': {
+        const active = [...allFac].filter(f => !isFacultyRetiredOn(f, todayISO())).sort((x, y) => x.name.localeCompare(y.name));
+        return (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              These two are not put in the same room. Smart Fill avoids them, and anyone placing them together is warned.
+              The list is stored encrypted, is never printed, and is visible only to the Admin, Exam in-charge and Exam Committee; only the Admin can change it.
+            </p>
+            <div className="theme-panel rounded-xl p-3 grid sm:grid-cols-[1fr_1fr_auto] gap-2">
+              {[{ v: dontPairA, set: setDontPairA, other: dontPairB }, { v: dontPairB, set: setDontPairB, other: dontPairA }].map((sel, i) => (
+                <select key={`dont-sel-${i}`} value={sel.v} onChange={e => sel.set(e.target.value)} className={input} aria-label={i === 0 ? 'First teacher' : 'Second teacher'}>
+                  <option value="">{i === 0 ? 'First teacher…' : 'Second teacher…'}</option>
+                  {active.filter(f => f.id !== sel.other).map(f => <option key={`dont-${i}-${f.id}`} value={f.id}>{f.name} ({f.department})</option>)}
+                </select>
+              ))}
+              <button type="button" className="btn-primary justify-center"
+                disabled={!dontPairA || !dontPairB || dontPairA === dontPairB || isAvoidPair(avoidPairs, dontPairA, dontPairB)}
+                onClick={() => { addAvoidPair(dontPairA, dontPairB); setDontPairA(''); setDontPairB(''); }}>
+                <Plus size={15} />Add pair
               </button>
+            </div>
+            {avoidPairs.length === 0 ? <p className="text-sm text-slate-500">No pairs yet.</p> : (
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="min-w-full text-sm admin-table">
+                  <thead><tr><th className="text-left">Teacher</th><th className="text-left">Not with</th><th className="text-left hidden sm:table-cell">Added</th><th className="w-12" /></tr></thead>
+                  <tbody>
+                    {avoidPairs.map(p => (
+                      <tr key={`dontrow-${p.a}-${p.b}`}>
+                        <td className="text-slate-800">{facultyById.get(p.a)?.name || p.a}<div className="text-xs text-slate-500">{facultyById.get(p.a)?.department}</div></td>
+                        <td className="text-slate-800">{facultyById.get(p.b)?.name || p.b}<div className="text-xs text-slate-500">{facultyById.get(p.b)?.department}</div></td>
+                        <td className="text-xs text-slate-500 hidden sm:table-cell">{p.addedAt ? new Date(p.addedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td>
+                        <td className="text-right">
+                          <button type="button" onClick={() => { if (window.confirm('Remove this pair?')) removeAvoidPair(p.a, p.b); }} className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50" aria-label="Remove pair"><Trash2 size={15} /></button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case 'college':
+        return (
+          <div className="grid gap-4 max-w-2xl">
+            <div><label className={label}>College name — printed on charts and reports</label>
+              <input className={input} value={d.college.name} onChange={e => setD(p => ({ ...p, college: { ...p.college, name: e.target.value } }))} /></div>
+            <div><label className={label}>Short name — used in titles, e.g. &quot;{d.college.shortName} Duty Roster&quot;</label>
+              <input className={input} value={d.college.shortName} onChange={e => setD(p => ({ ...p, college: { ...p.college, shortName: e.target.value } }))} /></div>
+          </div>
+        );
+
+      case 'rooms':
+        return (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-500">Capacity only triggers a warning. Floor 0 is the ground floor; leave it blank if unknown. Combined rooms such as &quot;27+28&quot; can be listed too.</p>
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="min-w-full text-sm admin-table">
+                <thead><tr><th className="text-left">Room</th><th className="text-left">Capacity</th><th className="text-left">Floor</th><th className="w-12" /></tr></thead>
+                <tbody>
+                  {d.rooms.map((r, i) => (
+                    <tr key={`room-set-${i}`}>
+                      <td><input className="admin-cell-input" value={r.roomNo} aria-label="Room number" onChange={e => setD(p => ({ ...p, rooms: p.rooms.map((x, j) => j === i ? { ...x, roomNo: e.target.value } : x) }))} /></td>
+                      <td><input className="admin-cell-input" type="number" min={0} value={r.capacity} aria-label="Capacity" onChange={e => setD(p => ({ ...p, rooms: p.rooms.map((x, j) => j === i ? { ...x, capacity: Number(e.target.value) || 0 } : x) }))} /></td>
+                      <td><input className="admin-cell-input" type="number" value={r.floor ?? ''} aria-label="Floor" onChange={e => setD(p => ({ ...p, rooms: p.rooms.map((x, j) => j === i ? { ...x, floor: e.target.value === '' ? undefined : Number(e.target.value) } : x) }))} /></td>
+                      <td className="text-right">
+                        <button type="button" onClick={() => setD(p => ({ ...p, rooms: p.rooms.filter((_, j) => j !== i) }))} className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50" aria-label="Remove room"><Trash2 size={15} /></button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex items-center justify-between">
+              <button type="button" onClick={() => setD(p => ({ ...p, rooms: [...p.rooms, { roomNo: '', capacity: 0 }] }))} className="btn-secondary"><Plus size={15} />Add room</button>
+              <span className="text-xs text-slate-500">{d.rooms.length} rooms · {d.rooms.reduce((a, r) => a + (r.roomNo.includes('+') ? 0 : r.capacity || 0), 0)} seats</span>
+            </div>
+          </div>
+        );
+
+      case 'shifts':
+        return (
+          <div className="grid sm:grid-cols-2 gap-4 max-w-3xl">
+            {(['shift1', 'shift2'] as const).map((k, i) => (
+              <div key={k} className="space-y-3 theme-panel rounded-xl p-4">
+                <div className="text-sm font-semibold text-slate-900">Shift {i + 1}</div>
+                <div><label className={label}>Name</label>
+                  <input className={input} value={d.shifts[k].name} onChange={e => setD(p => ({ ...p, shifts: { ...p.shifts, [k]: { ...p.shifts[k], name: e.target.value } } }))} /></div>
+                <div><label className={label}>Default time</label>
+                  <input className={input} value={d.shifts[k].defaultTime} onChange={e => setD(p => ({ ...p, shifts: { ...p.shifts, [k]: { ...p.shifts[k], defaultTime: e.target.value } } }))} /></div>
+              </div>
             ))}
           </div>
+        );
 
-          <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4">
-            {settingsTab === 'college' && (
-              <>
-                <div><label className={label}>College name (printed under signatures and on reports)</label>
-                  <input className={input} value={d.college.name} onChange={e => setD(p => ({ ...p, college: { ...p.college, name: e.target.value } }))} /></div>
-                <div><label className={label}>Short name (used in titles, e.g. &quot;{d.college.shortName} Duty Roster&quot;)</label>
-                  <input className={input} value={d.college.shortName} onChange={e => setD(p => ({ ...p, college: { ...p.college, shortName: e.target.value } }))} /></div>
-              </>
-            )}
-
-            {settingsTab === 'rooms' && (
-              <>
-                <p className="text-xs text-slate-600">Capacity is used only for a warning. Floor: 0 = ground floor; leave blank if unknown. Combined rooms like &quot;27+28&quot; can be listed too.</p>
-                <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 text-xs font-medium text-slate-600 px-1">
-                  <span>Room no.</span><span>Capacity</span><span>Floor</span><span />
-                </div>
-                <div className="space-y-2">
-                  {d.rooms.map((r, i) => (
-                    <div key={`room-set-${i}`} className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2">
-                      <input className={input} value={r.roomNo} onChange={e => setD(p => ({ ...p, rooms: p.rooms.map((x, j) => j === i ? { ...x, roomNo: e.target.value } : x) }))} />
-                      <input className={input} type="number" min={0} value={r.capacity} onChange={e => setD(p => ({ ...p, rooms: p.rooms.map((x, j) => j === i ? { ...x, capacity: Number(e.target.value) || 0 } : x) }))} />
-                      <input className={input} type="number" value={r.floor ?? ''} onChange={e => setD(p => ({ ...p, rooms: p.rooms.map((x, j) => j === i ? { ...x, floor: e.target.value === '' ? undefined : Number(e.target.value) } : x) }))} />
-                      <button type="button" onClick={() => setD(p => ({ ...p, rooms: p.rooms.filter((_, j) => j !== i) }))} className="p-2 rounded text-rose-600 hover:bg-rose-50" aria-label="Remove room"><Trash2 size={15} /></button>
-                    </div>
-                  ))}
-                </div>
-                <button type="button" onClick={() => setD(p => ({ ...p, rooms: [...p.rooms, { roomNo: '', capacity: 0 }] }))}
-                  className="px-3 py-2 rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50 text-sm font-medium flex items-center gap-1"><Plus size={15} />Add room</button>
-              </>
-            )}
-
-            {settingsTab === 'shifts' && (
-              <div className="grid sm:grid-cols-2 gap-4">
-                {(['shift1', 'shift2'] as const).map((k, i) => (
-                  <div key={k} className="space-y-2 theme-panel border border-slate-200 rounded-lg p-3">
-                    <div className="text-sm font-semibold text-slate-800">Shift {i + 1}</div>
-                    <div><label className={label}>Name</label>
-                      <input className={input} value={d.shifts[k].name} onChange={e => setD(p => ({ ...p, shifts: { ...p.shifts, [k]: { ...p.shifts[k], name: e.target.value } } }))} /></div>
-                    <div><label className={label}>Default time label</label>
-                      <input className={input} value={d.shifts[k].defaultTime} onChange={e => setD(p => ({ ...p, shifts: { ...p.shifts, [k]: { ...p.shifts[k], defaultTime: e.target.value } } }))} /></div>
-                  </div>
+      case 'rules':
+        return (
+          <div className="space-y-4 text-sm text-slate-800 max-w-3xl">
+            <label className="theme-panel rounded-xl p-4 flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-blue-600" checked={d.rules.femalePerRoom}
+                onChange={e => setD(p => ({ ...p, rules: { ...p.rules, femalePerRoom: e.target.checked } }))} />
+              <span><span className="font-medium">At least one female invigilator in every room</span>
+                <span className="block text-xs text-slate-500 mt-0.5">Smart Fill follows it; a warning shows when a room has only male invigilators.</span></span>
+            </label>
+            <label className="theme-panel rounded-xl p-4 flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-blue-600" checked={d.rules.morningOutOfShift2}
+                onChange={e => setD(p => ({ ...p, rules: { ...p.rules, morningOutOfShift2: e.target.checked } }))} />
+              <span className="font-medium">Keep Morning-section teachers out of Shift 2</span>
+            </label>
+            <div className="theme-panel rounded-xl p-4 space-y-3">
+              <div className="font-medium">Invigilators per room <span className="text-xs font-normal text-slate-500">(used when importing a room plan)</span></div>
+              <div className="grid sm:grid-cols-3 gap-3">
+                {([['studentsPerInvigilator', 'One invigilator per … students'], ['minInvigilators', 'At least … per room'], ['smallRoomMax', 'Only 1 if students ≤ (0 = off)']] as const).map(([k, l]) => (
+                  <div key={k}><label className={label}>{l}</label>
+                    <input className={input} type="number" min={0} value={d.rules.invigilation[k]}
+                      onChange={e => setD(p => ({ ...p, rules: { ...p.rules, invigilation: { ...p.rules.invigilation, [k]: Number(e.target.value) || 0 } } }))} /></div>
                 ))}
               </div>
-            )}
-
-            {settingsTab === 'rules' && (
-              <div className="space-y-4 text-sm text-slate-800">
-                <label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4 accent-blue-600" checked={d.rules.femalePerRoom}
-                  onChange={e => setD(p => ({ ...p, rules: { ...p.rules, femalePerRoom: e.target.checked } }))} />
-                  <span>At least one female invigilator in every room <span className="block text-xs text-slate-500">Smart Fill follows it; a warning shows when a room has only male invigilators.</span></span></label>
-                <label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4 accent-blue-600" checked={d.rules.morningOutOfShift2}
-                  onChange={e => setD(p => ({ ...p, rules: { ...p.rules, morningOutOfShift2: e.target.checked } }))} />
-                  <span>Keep Morning-section teachers out of Shift 2</span></label>
-                <div className="theme-panel border border-slate-200 rounded-lg p-3 space-y-2">
-                  <div className="font-medium">Invigilators per room (used when importing a room plan)</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {([['studentsPerInvigilator', 'One invigilator per … students'], ['minInvigilators', 'At least … per room'], ['smallRoomMax', 'Only 1 if students ≤ (0 = off)']] as const).map(([k, l]) => (
-                      <div key={k}><label className={label}>{l}</label>
-                        <input className={input} type="number" min={0} value={d.rules.invigilation[k]}
-                          onChange={e => setD(p => ({ ...p, rules: { ...p.rules, invigilation: { ...p.rules.invigilation, [k]: Number(e.target.value) || 0 } } }))} /></div>
-                    ))}
-                  </div>
-                  <div className="text-xs text-slate-500">e.g. 45 students → {Math.max(d.rules.invigilation.minInvigilators || 1, Math.ceil(45 / Math.max(1, d.rules.invigilation.studentsPerInvigilator)))} invigilators. The office can also give a number per room.</div>
-                </div>
-                <div className="theme-panel border border-slate-200 rounded-lg p-3 space-y-3">
-                  <label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4 accent-blue-600" checked={d.rules.seniorFloors.enabled}
-                    onChange={e => setD(p => ({ ...p, rules: { ...p.rules, seniorFloors: { ...p.rules.seniorFloors, enabled: e.target.checked } } }))} />
-                    <span>Keep senior teachers on lower floors <span className="block text-xs text-slate-500">Uses each teacher&apos;s birth year and each room&apos;s floor.</span></span></label>
-                  {d.rules.seniorFloors.enabled && (
-                    <div className="grid grid-cols-3 gap-2">
-                      {([['mildAge', 'Slight preference from age'], ['seniorAge', 'Ground/1st floor from age'], ['strictAge', 'Almost never upstairs from age']] as const).map(([k, l]) => (
-                        <div key={k}><label className={label}>{l}</label>
-                          <input className={input} type="number" min={18} max={100} value={d.rules.seniorFloors[k]}
-                            onChange={e => setD(p => ({ ...p, rules: { ...p.rules, seniorFloors: { ...p.rules.seniorFloors, [k]: Number(e.target.value) || 0 } } }))} /></div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {settingsTab === 'pay' && (
-              <div className="grid sm:grid-cols-3 gap-3">
-                <div><label className={label}>Currency symbol</label>
-                  <input className={input} value={d.remuneration.currency} onChange={e => setD(p => ({ ...p, remuneration: { ...p.remuneration, currency: e.target.value } }))} /></div>
-                <div><label className={label}>Invigilator rate per hour</label>
-                  <input className={input} type="number" min={0} step={0.01} value={d.remuneration.invigilatorRatePerHour} onChange={e => setD(p => ({ ...p, remuneration: { ...p.remuneration, invigilatorRatePerHour: Number(e.target.value) || 0 } }))} /></div>
-                <div><label className={label}>Supervisor rate per hour</label>
-                  <input className={input} type="number" min={0} step={0.01} value={d.remuneration.supervisorRatePerHour} onChange={e => setD(p => ({ ...p, remuneration: { ...p.remuneration, supervisorRatePerHour: Number(e.target.value) || 0 } }))} /></div>
-                <p className="sm:col-span-3 text-xs text-slate-500">These are the defaults for remuneration reports and for teachers&apos; own pages. Set 0 if your college does not pay for exam duty.</p>
-              </div>
-            )}
-
-            {settingsTab === 'users' && (
-              <div className="space-y-4 text-sm">
-                <div className="text-xs text-slate-600 space-y-1">
-                  {Object.entries(ROLE_LABELS).map(([r, l]) => (
-                    <div key={r}><b>{l}:</b> {r === 'admin' ? 'everything, including settings, users and faculty records.'
-                      : r === 'exam-incharge' ? 'makes and saves duty charts, Smart Fill, the Don’t list.'
-                      : r === 'committee' ? 'sees and prints all charts and reports; cannot edit.'
-                      : 'sees only their own duties. Add their Google email to their faculty record — no entry needed here.'}</div>
+              <div className="text-xs text-slate-500">Example: 45 students → {Math.max(d.rules.invigilation.minInvigilators || 1, Math.ceil(45 / Math.max(1, d.rules.invigilation.studentsPerInvigilator)))} invigilators. The office can also give a number per room.</div>
+            </div>
+            <div className="theme-panel rounded-xl p-4 space-y-3">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-blue-600" checked={d.rules.seniorFloors.enabled}
+                  onChange={e => setD(p => ({ ...p, rules: { ...p.rules, seniorFloors: { ...p.rules.seniorFloors, enabled: e.target.checked } } }))} />
+                <span><span className="font-medium">Keep senior teachers on lower floors</span>
+                  <span className="block text-xs text-slate-500 mt-0.5">Uses each teacher&apos;s birth year and each room&apos;s floor.</span></span>
+              </label>
+              {d.rules.seniorFloors.enabled && (
+                <div className="grid sm:grid-cols-3 gap-3">
+                  {([['mildAge', 'Slight preference from age'], ['seniorAge', 'Ground/1st floor from age'], ['strictAge', 'Almost never upstairs from age']] as const).map(([k, l]) => (
+                    <div key={k}><label className={label}>{l}</label>
+                      <input className={input} type="number" min={18} max={100} value={d.rules.seniorFloors[k]}
+                        onChange={e => setD(p => ({ ...p, rules: { ...p.rules, seniorFloors: { ...p.rules.seniorFloors, [k]: Number(e.target.value) || 0 } } }))} /></div>
                   ))}
                 </div>
-                {!usersState ? <p className="text-slate-500">Loading…</p> : (
-                  <>
-                    {!usersState.storageReady && (
-                      <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs">
-                        The server needs BLOB_READ_WRITE_TOKEN and BACKUP_ENCRYPTION_KEY before users can be saved (see SETUP.md).
-                      </div>
-                    )}
-                    {usersState.adminEmails.length > 0 && (
-                      <div className="text-xs text-slate-600">Always Admin (set on the server in ADMIN_EMAILS): {usersState.adminEmails.join(', ')}</div>
-                    )}
-                    <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-                      {usersState.users.length === 0 && <div className="px-3 py-2 text-slate-500">No users added yet.</div>}
-                      {usersState.users.map(u => (
-                        <div key={u.email} className="flex flex-wrap items-center gap-2 px-3 py-2">
-                          <span className="flex-1 min-w-[180px] text-slate-800">{u.email}{u.name ? <span className="text-slate-500"> · {u.name}</span> : null}</span>
-                          <select value={u.role} className="px-2 py-1.5 border border-slate-300 rounded-lg text-sm"
-                            onChange={e => void saveUsersList(usersState.users.map(x => x.email === u.email ? { ...x, role: e.target.value as AppUser['role'] } : x))}>
-                            {ROLES.filter(r => r !== 'teacher').map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                          </select>
-                          <button type="button" className="p-1.5 rounded text-rose-600 hover:bg-rose-50" aria-label="Remove user"
-                            onClick={() => { if (window.confirm(`Remove ${u.email}?`)) void saveUsersList(usersState.users.filter(x => x.email !== u.email)); }}>
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="grid sm:grid-cols-[2fr_1fr_1fr_auto] gap-2">
-                      <input className={input} type="email" placeholder="Google email" value={newUser.email} onChange={e => setNewUser(v => ({ ...v, email: e.target.value }))} />
-                      <input className={input} placeholder="Name (optional)" value={newUser.name} onChange={e => setNewUser(v => ({ ...v, name: e.target.value }))} />
-                      <select className={input} value={newUser.role} onChange={e => setNewUser(v => ({ ...v, role: e.target.value as AppUser['role'] }))}>
-                        {ROLES.filter(r => r !== 'teacher').map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                      </select>
-                      <button type="button" disabled={!newUser.email.includes('@')}
-                        onClick={() => { void saveUsersList([...usersState.users, { email: newUser.email.trim().toLowerCase(), role: newUser.role, name: newUser.name.trim() || undefined }]); setNewUser({ email: '', role: 'committee', name: '' }); }}
-                        className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-medium">Add</button>
-                    </div>
-                  </>
+              )}
+            </div>
+          </div>
+        );
+
+      case 'pay':
+        return (
+          <div className="space-y-3 max-w-3xl">
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div><label className={label}>Currency symbol</label>
+                <input className={input} value={d.remuneration.currency} onChange={e => setD(p => ({ ...p, remuneration: { ...p.remuneration, currency: e.target.value } }))} /></div>
+              <div><label className={label}>Invigilator rate per hour</label>
+                <input className={input} type="number" min={0} step={0.01} value={d.remuneration.invigilatorRatePerHour} onChange={e => setD(p => ({ ...p, remuneration: { ...p.remuneration, invigilatorRatePerHour: Number(e.target.value) || 0 } }))} /></div>
+              <div><label className={label}>Supervisor rate per hour</label>
+                <input className={input} type="number" min={0} step={0.01} value={d.remuneration.supervisorRatePerHour} onChange={e => setD(p => ({ ...p, remuneration: { ...p.remuneration, supervisorRatePerHour: Number(e.target.value) || 0 } }))} /></div>
+            </div>
+            <p className="text-xs text-slate-500">Defaults for remuneration reports and for teachers&apos; own pages. Set 0 if your college does not pay for exam duty.</p>
+          </div>
+        );
+
+      case 'data':
+        return (
+          <div className="space-y-4">
+            {toolNotice && (
+              <div className={`rounded-lg border px-3 py-2 text-sm ${toolNotice.tone === 'success' ? 'tone-emerald' : toolNotice.tone === 'error' ? 'tone-rose' : toolNotice.tone === 'warning' ? 'tone-amber' : 'tone-blue'}`}>
+                {toolNotice.message}
+              </div>
+            )}
+            <div className="grid lg:grid-cols-2 gap-4">
+              <section className="theme-panel rounded-xl p-4 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><DatabaseBackup size={16} />Backup &amp; restore</div>
+                <p className="text-xs text-slate-500">A full backup holds saved rosters, duty history and faculty records. Keep one after each exam session.</p>
+                <button type="button" onClick={downloadBackup} className="btn-primary w-full justify-center"><Download size={15} />Download backup</button>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-600">Restore from a backup file (replaces current data)</span>
+                  <input type="file" accept="application/json" onChange={handleImportBackup} disabled={isImportingBackup} className="admin-file-input mt-1.5" />
+                </label>
+                {isImportingBackup && <div className="text-xs text-blue-700 font-medium">Restoring…</div>}
+              </section>
+
+              <section className="theme-panel rounded-xl p-4 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Users size={16} />Faculty master</div>
+                <p className="text-xs text-slate-500">Download the faculty list, or replace it with a checked JSON file.</p>
+                <button type="button" onClick={downloadFacultyJson} className="btn-secondary w-full justify-center"><FileDown size={15} />Download faculty JSON</button>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-600">Replace faculty from a JSON file</span>
+                  <input type="file" accept="application/json" onChange={handleImportFacultyJson} disabled={isImportingFaculty} className="admin-file-input mt-1.5" />
+                </label>
+                {isImportingFaculty && <div className="text-xs text-blue-700 font-medium">Importing…</div>}
+              </section>
+
+              <section className="rounded-xl p-4 space-y-3 border danger-zone lg:col-span-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-rose-700"><AlertCircle size={16} />Reset — cannot be undone</div>
+                <p className="text-xs text-slate-600">Download a backup first. Resetting removes saved rosters and recomputes duty counts for everyone.</p>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div>
+                    <label className={label}>Date</label>
+                    <input type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)} className="px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                  </div>
+                  <button type="button" onClick={handleResetDate} className="btn-danger-outline">Reset this date</button>
+                  <button type="button" onClick={handleResetAll} className="btn-danger ml-auto">Reset all data</button>
+                </div>
+              </section>
+            </div>
+          </div>
+        );
+    }
+    return null;
+  };
+
+  const renderAdminConsole = () => {
+    const current = ADMIN_SECTIONS.find(s => s.id === adminSection) || ADMIN_SECTIONS[0];
+    const isSettingsSection = ['college', 'rooms', 'shifts', 'rules', 'pay'].includes(adminSection);
+    const groups = Array.from(new Set(ADMIN_SECTIONS.map(s => s.group)));
+    return (
+      <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-6">
+        <div className="grid grid-cols-1 md:grid-cols-[220px_minmax(0,1fr)] gap-4 md:gap-6">
+          <aside className="md:sticky md:top-24 md:self-start min-w-0">
+            <nav className="flex md:flex-col gap-1 overflow-x-auto md:overflow-visible pb-1 md:pb-0" aria-label="Admin sections">
+              {groups.map(g => (
+                <React.Fragment key={g}>
+                  <div className="hidden md:block px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{g}</div>
+                  {ADMIN_SECTIONS.filter(s => s.group === g).map(s => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => goAdminSection(s.id)}
+                      aria-current={adminSection === s.id ? 'page' : undefined}
+                      className={`admin-nav-item ${adminSection === s.id ? 'is-active' : ''}`}
+                    >
+                      {s.icon}
+                      <span>{s.label}</span>
+                    </button>
+                  ))}
+                </React.Fragment>
+              ))}
+            </nav>
+          </aside>
+
+          <section className="theme-card rounded-xl min-w-0 flex flex-col">
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-200">
+              <h2 className="text-lg font-semibold text-slate-900">{current.label}</h2>
+              <p className="text-sm text-slate-500 mt-0.5">{current.hint}</p>
+            </div>
+            <div className="p-5 sm:p-6 flex-1">{renderAdminBody()}</div>
+            {(isSettingsSection || (adminSection === 'users' && settingsMessage)) && (
+              <div className="admin-savebar px-5 sm:px-6 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 rounded-b-xl">
+                <span className="text-sm text-slate-600">
+                  {settingsMessage || (settingsDirty ? 'You have unsaved changes.' : 'All changes saved.')}
+                </span>
+                {isSettingsSection && (
+                  <div className="flex gap-2">
+                    <button type="button" disabled={!settingsDirty} onClick={() => { setSettingsDraft(normalizeSettings(settings)); setSettingsMessage(''); }} className="btn-secondary">Discard</button>
+                    <button type="button" disabled={!settingsDirty} onClick={() => void saveSettingsDraft()} className="btn-primary"><Save size={15} />Save changes</button>
+                  </div>
                 )}
               </div>
             )}
-          </div>
-
-          <div className="px-5 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-slate-600">{settingsMessage}</span>
-            {settingsTab !== 'users' && (
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setSettingsDraft(normalizeSettings(settings))} className="px-3 py-2 rounded-lg border border-slate-300 text-sm">Discard changes</button>
-                <button type="button" onClick={() => void saveSettingsDraft()} className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium">Save settings</button>
-              </div>
-            )}
-          </div>
+          </section>
         </div>
       </div>
+    );
+  };
+
+  // ---------- Shared header ----------
+  const NAV_ITEMS: { id: ViewMode; label: string; icon: React.ReactNode }[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={16} /> },
+    { id: 'roster', label: 'Duty Roster', icon: <ClipboardList size={16} /> },
+    { id: 'directory', label: 'Faculty', icon: <Users size={16} /> },
+    { id: 'about', label: 'About', icon: <Info size={16} /> }
+  ];
+
+  const renderHeader = () => {
+    const items = can(userRole, 'manageSettings')
+      ? [...NAV_ITEMS, { id: 'admin' as ViewMode, label: 'Admin', icon: <Shield size={16} /> }]
+      : NAV_ITEMS;
+    const displayName = session?.name || session?.email || '';
+    const initials = (displayName.replace(/^(dr|prof|mr|mrs|ms)\.?\s+/i, '').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('') || '?').toUpperCase();
+    const go = (id: ViewMode) => (id === 'admin' ? openAdmin(adminSection) : setViewMode(id));
+    return (
+      <header className="theme-header border-b sticky top-0 z-50 print:hidden">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6">
+          <div className="h-14 flex items-center gap-3">
+            <button type="button" onClick={() => setViewMode('roster')} className="flex items-center gap-2.5 shrink-0" aria-label="Duty roster home">
+              <span className="brand-mark">{(settings.college.shortName || 'E').slice(0, 3)}</span>
+              <span className="hidden sm:flex flex-col leading-tight text-left">
+                <span className="text-sm font-semibold text-slate-900">Exam Duty Roster</span>
+                <span className="text-[11px] text-slate-500 max-w-[220px] truncate">{settings.college.name}</span>
+              </span>
+            </button>
+            <nav className="hidden md:flex items-center gap-0.5 ml-4" aria-label="Main">
+              {items.map(it => (
+                <button key={it.id} type="button" onClick={() => go(it.id)} aria-current={viewMode === it.id ? 'page' : undefined}
+                  className={`nav-item ${viewMode === it.id ? 'is-active' : ''}`}>
+                  {it.icon}{it.label}
+                </button>
+              ))}
+            </nav>
+            <div className="ml-auto relative">
+              <button type="button" onClick={() => setUserMenuOpen(v => !v)} aria-haspopup="menu" aria-expanded={userMenuOpen}
+                className="flex items-center gap-2 rounded-full pl-1 pr-2 py-1 hover:bg-slate-100 transition-colors">
+                <span className="avatar">{initials}</span>
+                <span className="hidden lg:block text-sm text-slate-700 max-w-[160px] truncate">{displayName.split(/[\s@]/)[0] || '…'}</span>
+                <ChevronDown size={14} className="text-slate-500" />
+              </button>
+              {userMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)} aria-hidden="true" />
+                  <div role="menu" className="menu-panel absolute right-0 mt-2 w-72 z-50 rounded-xl p-2">
+                    <div className="px-3 py-2">
+                      <div className="text-sm font-semibold text-slate-900 truncate">{session?.name || 'Signed in'}</div>
+                      <div className="text-xs text-slate-500 truncate">{session?.email}</div>
+                      {session?.roleLabel && <div className="mt-1.5"><span className="tone-badge tone-blue">{session.roleLabel}</span></div>}
+                    </div>
+                    <div className="menu-sep" />
+                    {session?.facultyId && (
+                      <a href="/my-duties" className="menu-item"><Calendar size={15} />My duties</a>
+                    )}
+                    <div className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Theme</div>
+                    <div className="px-2 pb-1 grid grid-cols-3 gap-1">
+                      {([['light', 'Light', <Sun key="s" size={14} />], ['dark', 'Dark', <Moon key="m" size={14} />], ['system', 'Auto', <Monitor key="a" size={14} />]] as const).map(([id, l, icon]) => (
+                        <button key={id} type="button" onClick={() => setTheme(id)} className={`theme-choice ${theme === id ? 'is-active' : ''}`}>{icon}{l}</button>
+                      ))}
+                    </div>
+                    <div className="px-2 pb-2">
+                      <select value={['light', 'dark', 'system'].includes(theme) ? '' : theme} onChange={e => e.target.value && setTheme(e.target.value)}
+                        className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-xs" aria-label="More themes">
+                        <option value="">More themes…</option>
+                        <option value="nord">Nord</option>
+                        <option value="forest">Forest</option>
+                        <option value="latte">Latte</option>
+                        <option value="cool">Cool</option>
+                        <option value="solar">Solar</option>
+                      </select>
+                    </div>
+                    <div className="menu-sep" />
+                    <button type="button" onClick={handleLogout} className="menu-item w-full"><LogOut size={15} />Sign out</button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+          <nav className="md:hidden flex gap-1 overflow-x-auto pb-2 -mx-1 px-1" aria-label="Main">
+            {items.map(it => (
+              <button key={it.id} type="button" onClick={() => go(it.id)} aria-current={viewMode === it.id ? 'page' : undefined}
+                className={`nav-item shrink-0 ${viewMode === it.id ? 'is-active' : ''}`}>
+                {it.icon}{it.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      </header>
     );
   };
 
@@ -3515,14 +4191,9 @@ export default function DutyRoster() {
     );
   };
 
-  const openSettings = () => {
-    setSettingsDraft(normalizeSettings(settings));
-    setSettingsMessage('');
-    setSettingsTab('college');
-    setSettingsOpen(true);
-  };
 
   const downloadFacultyJson = () => {
+    reportActivity('export', { kind: 'faculty JSON' });
     const data = getAllFaculty();
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -3589,43 +4260,69 @@ export default function DutyRoster() {
         return;
       }
 
-      const normalized: Faculty[] = parsed.map((item: any, idx: number) => {
-        const name = String(item?.name || '').trim();
-        const department = String(item?.department || '').trim();
-        const designation = String(item?.designation || '').trim();
+      // Merge by ID: fields in the file update the record; anything the file leaves out is kept
+      // (duty counts, emails, retirement, birth year…). Nobody is removed — retire people instead.
+      const existing = getAllFaculty();
+      const existingById = new Map(existing.map(f => [f.id, f]));
+      const str = (v: unknown) => (v === undefined || v === null ? undefined : String(v).trim());
+      const isoDate = (v: unknown) => {
+        const t = str(v);
+        if (!t) return undefined;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+        const m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+        return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : undefined;
+      };
+      let added = 0;
+      let updated = 0;
+      const incoming: Faculty[] = parsed.map((item: any, idx: number) => {
+        const id = str(item?.id);
+        const prev = id ? existingById.get(id) : undefined;
+        const name = str(item?.name) || prev?.name || '';
+        const department = str(item?.department) || prev?.department || '';
+        const designation = normalizeDesignation(str(item?.designation) || prev?.designation || '');
         if (!name || !department || !designation) {
-          throw new Error(`Row ${idx + 1}: name, department and designation are required.`);
+          throw new Error(`Row ${idx + 1}: name, department and designation are required for new faculty.`);
         }
-        const id = String(item?.id || `${department.toUpperCase().slice(0, 4)}-${idx + 1}`);
-        const dutyCount = Number.isFinite(Number(item?.dutyCount)) ? Number(item?.dutyCount) : 0;
         const facultyShift = normalizeFacultyShift(
           item?.facultyShift ?? item?.shift ?? item?.teacherShift ?? item?.dutyShift ?? item?.session
         );
-        return {
-          id,
+        const next: Faculty = {
+          ...(prev || { dutyCount: Number.isFinite(Number(item?.dutyCount)) ? Number(item?.dutyCount) : 0, fid: '' }),
+          id: id || `${department.toUpperCase().slice(0, 4)}-${idx + 1}`,
           name,
           department,
-          designation,
-          fid: String(item?.fid || '').trim(),
-          unavailable: String(item?.unavailable || '').trim(),
-          shortName: String(item?.shortName || '').trim() || undefined,
-          dutyCount,
-          gender: item?.gender === 'Male' || item?.gender === 'Female' ? item.gender : undefined,
-          facultyShift: facultyShift || undefined
-        };
+          designation
+        } as Faculty;
+        if (item?.fid !== undefined) next.fid = str(item.fid) || '';
+        if (item?.unavailable !== undefined) next.unavailable = str(item.unavailable) || '';
+        if (item?.shortName !== undefined) next.shortName = str(item.shortName) || undefined;
+        if (item?.gender === 'Male' || item?.gender === 'Female') next.gender = item.gender;
+        if (facultyShift) next.facultyShift = facultyShift;
+        if (Number.isFinite(Number(item?.birthYear)) && Number(item.birthYear) > 1900) next.birthYear = Number(item.birthYear);
+        const joining = isoDate(item?.joiningDate ?? item?.dateOfJoining ?? item?.doj);
+        if (joining) next.joiningDate = joining;
+        if (typeof item?.email === 'string' && item.email.includes('@')) next.email = item.email.trim().toLowerCase();
+        if (typeof item?.dutyExempt === 'boolean') next.dutyExempt = item.dutyExempt;
+        if (item?.dutyRule === 'never' || item?.dutyRule === 'groupOnly') next.dutyRule = item.dutyRule;
+        else if (item?.dutyRule === '' || item?.dutyRule === null) next.dutyRule = undefined;
+        if (Number.isFinite(Number(item?.minGroupSize)) && Number(item.minGroupSize) >= 2) next.minGroupSize = Number(item.minGroupSize);
+        if (typeof item?.retired === 'boolean') next.retired = item.retired;
+        if (item?.retiredOn !== undefined) next.retiredOn = isoDate(item.retiredOn);
+        if (prev) updated += 1; else added += 1;
+        return next;
       });
 
+      const incomingIds = new Set(incoming.map(f => f.id));
+      const normalized: Faculty[] = [...incoming, ...existing.filter(f => !incomingIds.has(f.id))];
+
       const uniqueById = new Set<string>();
-      const uniqueByName = new Set<string>();
       normalized.forEach((f, idx) => {
         if (uniqueById.has(f.id)) throw new Error(`Duplicate id at row ${idx + 1}: ${f.id}`);
-        if (uniqueByName.has(f.name.toLowerCase())) throw new Error(`Duplicate name at row ${idx + 1}: ${f.name}`);
         uniqueById.add(f.id);
-        uniqueByName.add(f.name.toLowerCase());
       });
 
       const ok = window.confirm(
-        `Replace faculty master with ${normalized.length} records?\n\nThis updates faculty directory and roster assignment options.`
+        `Update faculty from this file?\n\n${updated} existing record(s) updated, ${added} new.\nDuty counts and anything not in the file are kept. Nobody is removed.`
       );
       if (!ok) return;
 
@@ -3634,7 +4331,7 @@ export default function DutyRoster() {
       setSelectedFaculty(null);
       setAvailableFaculty(getAvailableFacultyByDate(selectedDate, normalized));
       setDataVersion(v => v + 1);
-      void syncBackupToBlob(['faculty']);
+      void syncBackupToBlob(['faculty'], 'faculty-import');
       setToolNotice({ tone: 'success', message: `Faculty data imported (${normalized.length} records).` });
       alert('Faculty data updated successfully.');
     } catch (error: any) {
@@ -3648,6 +4345,7 @@ export default function DutyRoster() {
   };
 
   const downloadWord = () => {
+    reportActivity('print', { date: selectedDate, kind: 'Word' });
     const escapeHtml = (value: string) =>
       value
         .replace(/&/g, '&amp;')
@@ -3888,6 +4586,7 @@ export default function DutyRoster() {
   };
 
   const downloadPdf = async () => {
+    reportActivity('print', { date: selectedDate, kind: 'PDF' });
     let blob: Blob | null = null;
     try {
       blob = await getPdfBlob();
@@ -3932,6 +4631,7 @@ export default function DutyRoster() {
   };
 
   const handleNativeShare = async () => {
+    reportActivity('print', { date: selectedDate, kind: 'shared' });
     if (!navigator.share) {
       alert('Native share is not supported in this browser.');
       return;
@@ -3961,6 +4661,7 @@ export default function DutyRoster() {
       }
       const imageBlob = await getPreviewImageBlob();
       if (!imageBlob) return;
+      reportActivity('print', { date: selectedDate, kind: 'image copied' });
       await (navigator.clipboard as any).write([new ClipboardItem({ 'image/png': imageBlob })]);
       alert('Image copied to clipboard.');
     } catch {
@@ -3989,6 +4690,7 @@ export default function DutyRoster() {
 
   const downloadBackup = () => {
     if (!requireAdminMode('Downloading backup')) return;
+    reportActivity('export', { kind: 'full backup' });
     const data = exportBackupData();
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -4026,7 +4728,7 @@ export default function DutyRoster() {
           ? `Backup restored (${dutiesCount} duties, ${facultyCount} faculty). Resolved ${resolvedNamesCount} name mismatches.`
           : `Backup restored (${dutiesCount} duties, ${facultyCount} faculty).`
     });
-    void syncBackupToBlob(['duties', 'history', 'faculty']);
+    void syncBackupToBlob(['duties', 'history', 'faculty'], 'restore');
   };
 
   const applyResolvedBackupNameMappings = () => {
@@ -4203,7 +4905,7 @@ export default function DutyRoster() {
             <X size={18} /> Close Preview
           </button>
           <button 
-            onClick={() => window.print()} 
+            onClick={() => { reportActivity('print', { date: selectedDate, kind: 'printed' }); window.print(); }} 
             className="flex items-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors shadow-lg shadow-blue-600/30"
           >
             <Printer size={18} /> Print
@@ -4327,91 +5029,20 @@ export default function DutyRoster() {
   }
 
   // Dashboard View
+  if (viewMode === 'admin' && can(userRole, 'manageSettings')) {
+    return (
+      <div className="min-h-screen theme-root" data-theme={resolvedTheme}>
+        {renderHeader()}
+        {renderAdminConsole()}
+        {renderRoomPlanImport()}
+      </div>
+    );
+  }
+
   if (viewMode === 'dashboard') {
     return (
-      <div className="min-h-screen theme-root" data-theme={theme}>
-        <header className="theme-header border-b sticky top-0 z-50 shadow-sm">
-          <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-8 w-full md:w-auto">
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{settings.college.shortName} Duty Roster</h1>
-                <nav className="flex flex-wrap gap-1">
-                  <button
-                    onClick={() => setViewMode('dashboard')}
-                    className="px-4 py-2 rounded-lg bg-blue-100 text-blue-700 font-medium flex items-center gap-2"
-                  >
-                    <LayoutDashboard size={18} />
-                    Dashboard
-                  </button>
-                  <button
-                    onClick={() => setViewMode('roster')}
-                    className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2"
-                  >
-                    <ClipboardList size={18} />
-                    Duty Roster
-                  </button>
-                  <button
-                    onClick={() => setViewMode('directory')}
-                    className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2"
-                  >
-                    <Users size={18} />
-                    Faculty Directory
-                  </button>
-                  <button
-                    onClick={() => setViewMode('about')}
-                    className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2"
-                  >
-                    <Info size={18} />
-                    About
-                  </button>
-                </nav>
-              </div>
-              <div className="flex items-center gap-2 w-full md:w-auto">
-                <span
-                  title={session?.email || ''}
-                  className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-blue-100 text-blue-800 border-blue-200 whitespace-nowrap"
-                >
-                  {session?.roleLabel || '…'}
-                </span>
-                {session?.facultyId && (
-                  <a
-                    href="/my-duties"
-                    className="px-3 py-2 rounded-lg text-slate-700 border border-slate-300 hover:bg-slate-100 transition-colors text-sm font-medium whitespace-nowrap"
-                  >
-                    My duties
-                  </a>
-                )}
-                {can(userRole, 'manageSettings') && (
-                  <button
-                    onClick={openSettings}
-                    className="px-3 py-2 rounded-lg text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-colors text-sm font-medium"
-                  >
-                    Settings
-                  </button>
-                )}
-                <select
-                  value={theme}
-                  onChange={(e) => setTheme(e.target.value)}
-                  className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                >
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                  <option value="nord">Nord</option>
-                  <option value="forest">Forest</option>
-                  <option value="solar">Solar</option>
-                  <option value="cool">Cool</option>
-                  <option value="latte">Latte</option>
-                </select>
-                <button
-                  onClick={handleLogout}
-                  className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors text-sm font-medium"
-                >
-                  Logout
-                </button>
-              </div>
-            </div>
-          </div>
-        </header>
+      <div className="min-h-screen theme-root" data-theme={resolvedTheme}>
+        {renderHeader()}
 
           <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-8 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -4487,18 +5118,19 @@ export default function DutyRoster() {
                                 <Share2 size={13} />
                                 Share
                               </button>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  resetSavedDate(item.date);
-                                }}
-                                disabled={!isAdminMode}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-xs font-semibold hover:bg-red-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                title="Delete this saved date"
-                              >
-                                <Trash2 size={13} />
-                                Delete
-                              </button>
+                              {can(userRole, 'deleteRoster') && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    resetSavedDate(item.date);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-xs font-semibold hover:bg-red-100 transition-colors"
+                                  title="Delete this saved date"
+                                >
+                                  <Trash2 size={13} />
+                                  Delete
+                                </button>
+                              )}
                             </div>
                           </div>
                           <div className="mt-3 h-2 rounded-full bg-slate-200 overflow-hidden">
@@ -4514,9 +5146,9 @@ export default function DutyRoster() {
               <div className="theme-card rounded-xl p-6">
                 <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 mb-4">
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">Roster Tools</h2>
+                    <h2 className="text-lg font-bold text-slate-900">Reports &amp; exports</h2>
                     <p className="text-xs text-slate-500 mt-1">
-                      Export, reset, and data-restore operations with built-in validation.
+                      Download rosters and duty-hour reports.{isFullAdmin ? ' Backups, restore and reset are in Admin → Data & backups.' : ''}
                     </p>
                   </div>
                   <div
@@ -4549,16 +5181,7 @@ export default function DutyRoster() {
                   </div>
                 )}
 
-                {!isAdminMode && (
-                  <div className="mb-4 rounded-lg border border-amber-300 bg-amber-100 px-3 py-2 text-xs font-semibold text-amber-900">
-                    Viewer mode: dashboard tools are disabled. Enter Admin mode to use backup, restore, reset, and export tools.
-                  </div>
-                )}
-
-                <fieldset
-                  disabled={!isAdminMode}
-                  className={`grid grid-cols-1 xl:grid-cols-2 gap-4 ${!isAdminMode ? 'opacity-60' : ''}`}
-                >
+                <div className="grid grid-cols-1 gap-4">
                   <section className="theme-panel rounded-lg border border-slate-200 p-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="text-sm font-bold text-slate-900">Roster Export</h3>
@@ -4567,24 +5190,16 @@ export default function DutyRoster() {
                     <p className="text-xs text-slate-500">
                       Download roster assignments for all dates or a custom date range.
                     </p>
-                    <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-700/60 bg-slate-900/40 p-1">
+                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-300 p-0.5">
                       <button
                         onClick={() => setExportAllDates(true)}
-                        className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors ${
-                          exportAllDates
-                            ? 'bg-cyan-600 text-white'
-                            : 'text-slate-300 hover:bg-slate-800'
-                        }`}
+                        className={`seg ${exportAllDates ? 'is-active' : ''}`}
                       >
                         All Dates
                       </button>
                       <button
                         onClick={() => setExportAllDates(false)}
-                        className={`px-3 py-2 text-xs font-semibold rounded-md transition-colors ${
-                          !exportAllDates
-                            ? 'bg-cyan-600 text-white'
-                            : 'text-slate-300 hover:bg-slate-800'
-                        }`}
+                        className={`seg ${!exportAllDates ? 'is-active' : ''}`}
                       >
                         Custom Range
                       </button>
@@ -4597,7 +5212,7 @@ export default function DutyRoster() {
                             type="date"
                             value={exportFrom}
                             onChange={(e) => setExportFrom(e.target.value)}
-                            className="w-full px-3 py-2 border border-slate-500/60 rounded-lg text-sm bg-slate-900/50 text-slate-100"
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                           />
                         </div>
                         <div>
@@ -4606,112 +5221,23 @@ export default function DutyRoster() {
                             type="date"
                             value={exportTo}
                             onChange={(e) => setExportTo(e.target.value)}
-                            className="w-full px-3 py-2 border border-slate-500/60 rounded-lg text-sm bg-slate-900/50 text-slate-100"
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                           />
                         </div>
                       </div>
                     )}
-                    <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">
+                    <div className="rounded-lg px-3 py-2 text-xs tone-cyan">
                       {exportAllDates ? 'Scope: all saved duty dates' : `Scope: ${exportFrom} to ${exportTo}`}
                     </div>
                     <button
                       onClick={downloadRosterCsv}
-                      className="w-full px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 transition-colors shadow-sm"
+                      className="btn-primary w-full justify-center"
                     >
                       Download CSV
                     </button>
                   </section>
 
-                  <section className="theme-panel rounded-lg border border-slate-200 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-bold text-slate-900">Reset Operations</h3>
-                      <span className="text-[11px] font-semibold text-red-600">Irreversible</span>
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      Remove one date or wipe all saved duties and recompute duty counts.
-                    </p>
-                    <div>
-                      <label className="block text-xs text-slate-600 mb-1">Target date</label>
-                      <input
-                        type="date"
-                        value={selectedDate}
-                        onChange={(e) => setSelectedDate(e.target.value)}
-                        className="w-full px-3 py-2 border border-slate-500/60 rounded-lg text-sm bg-slate-900/50 text-slate-100"
-                      />
-                    </div>
-                    <button
-                      onClick={handleResetDate}
-                      className="w-full px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 transition-colors shadow-sm"
-                    >
-                      Reset Selected Date
-                    </button>
-                    <button
-                      onClick={handleResetAll}
-                      className="w-full px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-red-700 to-rose-700 hover:from-red-600 hover:to-rose-600 transition-colors shadow-sm"
-                    >
-                      Reset All Data
-                    </button>
-                  </section>
-
-                  <section className="theme-panel rounded-lg border border-slate-200 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-bold text-slate-900">Backup & Restore</h3>
-                      <span className="text-[11px] font-semibold text-slate-500">.json</span>
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      Full backup includes duties, history, and faculty records.
-                    </p>
-                    <button
-                      onClick={downloadBackup}
-                      className="w-full px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-slate-600 to-slate-700 hover:from-slate-500 hover:to-slate-600 transition-colors shadow-sm"
-                    >
-                      Download Backup
-                    </button>
-                    <label className="block text-xs text-slate-600">
-                      Restore from backup
-                      <input
-                        type="file"
-                        accept="application/json"
-                        onChange={handleImportBackup}
-                        disabled={isImportingBackup}
-                        className="mt-2 block w-full rounded-md border border-slate-500/60 bg-slate-900/50 px-2 py-1.5 text-xs text-slate-200 file:mr-3 file:rounded-md file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-white file:font-semibold hover:file:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"
-                      />
-                    </label>
-                    {isImportingBackup && (
-                      <div className="text-xs text-blue-700 font-semibold">Importing backup...</div>
-                    )}
-                  </section>
-
-                  <section className="theme-panel rounded-lg border border-slate-200 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-bold text-slate-900">Faculty Data</h3>
-                      <span className="text-[11px] font-semibold text-slate-500">Master</span>
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      Export faculty master or replace it using a validated JSON array.
-                    </p>
-                    <button
-                      onClick={downloadFacultyJson}
-                      className="w-full px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 transition-colors shadow-sm"
-                    >
-                      Download Faculty JSON
-                    </button>
-                    <label className="block text-xs text-slate-600">
-                      Upload faculty JSON
-                      <input
-                        type="file"
-                        accept="application/json"
-                        onChange={handleImportFacultyJson}
-                        disabled={isImportingFaculty}
-                        className="mt-2 block w-full rounded-md border border-slate-500/60 bg-slate-900/50 px-2 py-1.5 text-xs text-slate-200 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-600 file:px-3 file:py-1.5 file:text-white file:font-semibold hover:file:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed"
-                      />
-                    </label>
-                    {isImportingFaculty && (
-                      <div className="text-xs text-indigo-700 font-semibold">Importing faculty JSON...</div>
-                    )}
-                  </section>
-
-                  <section className="theme-panel rounded-lg border border-slate-200 p-4 space-y-4 xl:col-span-2">
+                  <section className="theme-panel rounded-lg border border-slate-200 p-4 space-y-4">
                     <div className="flex items-center justify-between">
                       <h3 className="text-sm font-bold text-slate-900">Duty Hours & Remuneration</h3>
                       <span className="text-[11px] font-semibold text-slate-500">Dedicated Report</span>
@@ -4726,7 +5252,7 @@ export default function DutyRoster() {
                         <select
                           value={remunerationMode}
                           onChange={(e) => setRemunerationMode(e.target.value as 'all' | 'range' | 'selected')}
-                          className="w-full px-3 py-2 border border-slate-500/60 rounded-lg text-sm bg-slate-900/50 text-slate-100"
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                         >
                           <option value="all">All saved dates</option>
                           <option value="range">Date range</option>
@@ -4741,7 +5267,7 @@ export default function DutyRoster() {
                           step={0.01}
                           value={remunerationRatePerHour}
                           onChange={(e) => setRemunerationRatePerHour(Math.max(0, Number(e.target.value) || 0))}
-                          className="w-full px-3 py-2 border border-slate-500/60 rounded-lg text-sm bg-slate-900/50 text-slate-100"
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                         />
                       </div>
                       <div>
@@ -4752,7 +5278,7 @@ export default function DutyRoster() {
                           step={0.01}
                           value={supervisorRatePerHour}
                           onChange={(e) => setSupervisorRatePerHour(Math.max(0, Number(e.target.value) || 0))}
-                          className="w-full px-3 py-2 border border-slate-500/60 rounded-lg text-sm bg-slate-900/50 text-slate-100"
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                         />
                       </div>
                       {remunerationMode === 'range' && (
@@ -4763,7 +5289,7 @@ export default function DutyRoster() {
                               type="date"
                               value={remunerationFrom}
                               onChange={(e) => setRemunerationFrom(e.target.value)}
-                              className="w-full px-3 py-2 border border-slate-500/60 rounded-lg text-sm bg-slate-900/50 text-slate-100"
+                              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                             />
                           </div>
                           <div>
@@ -4772,7 +5298,7 @@ export default function DutyRoster() {
                               type="date"
                               value={remunerationTo}
                               onChange={(e) => setRemunerationTo(e.target.value)}
-                              className="w-full px-3 py-2 border border-slate-500/60 rounded-lg text-sm bg-slate-900/50 text-slate-100"
+                              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                             />
                           </div>
                         </>
@@ -4780,8 +5306,8 @@ export default function DutyRoster() {
                     </div>
 
                     {remunerationMode === 'selected' && (
-                      <div className="rounded-lg border border-slate-700/60 bg-slate-900/35 p-3">
-                        <div className="text-xs text-slate-300 mb-2">Select saved dates</div>
+                      <div className="rounded-lg border border-slate-200 p-3">
+                        <div className="text-xs text-slate-600 mb-2">Select saved dates</div>
                         <div className="max-h-32 overflow-y-auto grid grid-cols-2 md:grid-cols-3 gap-2">
                           {savedAssignments.length === 0 ? (
                             <div className="text-xs text-slate-500">No saved dates available.</div>
@@ -4789,7 +5315,7 @@ export default function DutyRoster() {
                             savedAssignments.map(item => (
                               <label
                                 key={`rem-date-${item.date}`}
-                                className="inline-flex items-center gap-2 text-xs text-slate-100"
+                                className="inline-flex items-center gap-2 text-xs text-slate-700"
                               >
                                 <input
                                   type="checkbox"
@@ -4805,51 +5331,51 @@ export default function DutyRoster() {
                     )}
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-xs text-blue-100">
-                        Dates covered: <span className="font-semibold">{remunerationAssignments.length}</span>
+                      <div className="theme-panel rounded-lg px-3 py-2 text-xs text-slate-600">
+                        Dates covered: <span className="font-semibold text-slate-900">{remunerationAssignments.length}</span>
                       </div>
-                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
-                        Total hours: <span className="font-semibold">{remunerationTotals.hours.toFixed(2)}</span>
+                      <div className="theme-panel rounded-lg px-3 py-2 text-xs text-slate-600">
+                        Total hours: <span className="font-semibold text-slate-900">{remunerationTotals.hours.toFixed(2)}</span>
                       </div>
-                      <div className="rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs text-violet-100">
-                        Total amount: <span className="font-semibold">Rs. {remunerationTotals.amount.toFixed(2)}</span>
+                      <div className="theme-panel rounded-lg px-3 py-2 text-xs text-slate-600">
+                        Total amount: <span className="font-semibold text-slate-900">{settings.remuneration.currency}{remunerationTotals.amount.toFixed(2)}</span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                       <button
                         onClick={downloadRemunerationCsv}
-                        className="w-full px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 transition-colors shadow-sm"
+                        className="btn-primary w-full justify-center"
                       >
                         Download CSV
                       </button>
                       <button
                         onClick={downloadRemunerationPdf}
-                        className="w-full px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 transition-colors shadow-sm"
+                        className="btn-primary w-full justify-center"
                       >
                         Download PDF
                       </button>
                       <button
                         onClick={downloadRemunerationWord}
-                        className="w-full px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-sky-600 to-blue-600 hover:from-sky-500 hover:to-blue-500 transition-colors shadow-sm"
+                        className="btn-primary w-full justify-center"
                       >
                         Download Word
                       </button>
                     </div>
 
-                    <div className="rounded-lg border border-slate-700/60 bg-slate-950/45 overflow-auto">
-                      <table className="min-w-full text-xs">
-                        <thead className="bg-slate-900/80 text-slate-200">
+                    <div className="rounded-lg border border-slate-200 overflow-auto max-h-[420px]">
+                      <table className="min-w-full text-xs admin-table">
+                        <thead>
                           <tr>
                             <th className="px-3 py-2 text-left">Faculty</th>
                             <th className="px-3 py-2 text-left">Duty Count</th>
                             <th className="px-3 py-2 text-left">Hours</th>
-                            <th className="px-3 py-2 text-left">Amount (Rs.)</th>
+                            <th className="px-3 py-2 text-left">Amount ({settings.remuneration.currency})</th>
                           </tr>
                         </thead>
                         <tbody>
                           {remunerationRows.map(row => (
-                            <tr key={`rem-row-${row.facultyId}`} className="border-t border-slate-800/80 text-slate-100">
+                            <tr key={`rem-row-${row.facultyId}`} className="text-slate-800">
                               <td className="px-3 py-2">{row.name}</td>
                               <td className="px-3 py-2">{row.dutyCount}</td>
                               <td className="px-3 py-2">{row.hours.toFixed(2)}</td>
@@ -4860,7 +5386,7 @@ export default function DutyRoster() {
                       </table>
                     </div>
                   </section>
-                </fieldset>
+                </div>
               </div>
             </div>
 
@@ -5009,7 +5535,7 @@ export default function DutyRoster() {
             </div>
           </div>
         )}
-        {renderSettingsPanel()}{renderRoomPlanImport()}
+        {renderRoomPlanImport()}
       </div>
     );
   }
@@ -5017,269 +5543,215 @@ export default function DutyRoster() {
   // Faculty Directory View
   if (viewMode === 'directory') {
     return (
-      <div className="min-h-screen theme-root" data-theme={theme}>
-        <header className="theme-header border-b sticky top-0 z-50 shadow-sm">
-          <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-8 w-full md:w-auto">
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{settings.college.shortName} Duty Roster</h1>
-                <nav className="flex flex-wrap gap-1">
-                  <button
-                    onClick={() => setViewMode('dashboard')}
-                    className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2"
-                  >
-                    <LayoutDashboard size={18} />
-                    Dashboard
-                  </button>
-                  <button
-                    onClick={() => setViewMode('roster')}
-                    className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2"
-                  >
-                    <ClipboardList size={18} />
-                    Duty Roster
-                  </button>
-                  <button
-                    onClick={() => setViewMode('directory')}
-                    className="px-4 py-2 rounded-lg bg-blue-100 text-blue-700 font-medium flex items-center gap-2"
-                  >
-                    <Users size={18} />
-                    Faculty Directory
-                  </button>
-                  <button
-                    onClick={() => setViewMode('about')}
-                    className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2"
-                  >
-                    <Info size={18} />
-                    About
-                  </button>
-                </nav>
-              </div>
-              <div className="flex items-center gap-2 w-full md:w-auto">
-                <span
-                  title={session?.email || ''}
-                  className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-blue-100 text-blue-800 border-blue-200 whitespace-nowrap"
-                >
-                  {session?.roleLabel || '…'}
-                </span>
-                {session?.facultyId && (
-                  <a
-                    href="/my-duties"
-                    className="px-3 py-2 rounded-lg text-slate-700 border border-slate-300 hover:bg-slate-100 transition-colors text-sm font-medium whitespace-nowrap"
-                  >
-                    My duties
-                  </a>
-                )}
-                {can(userRole, 'manageSettings') && (
-                  <button
-                    onClick={openSettings}
-                    className="px-3 py-2 rounded-lg text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-colors text-sm font-medium"
-                  >
-                    Settings
-                  </button>
-                )}
-                <select
-                  value={theme}
-                  onChange={(e) => setTheme(e.target.value)}
-                  className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-                >
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                  <option value="nord">Nord</option>
-                  <option value="forest">Forest</option>
-                  <option value="solar">Solar</option>
-                  <option value="cool">Cool</option>
-                  <option value="latte">Latte</option>
-                </select>
-                <button
-                  onClick={handleLogout}
-                  className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors text-sm font-medium"
-                >
-                  Logout
+      <div className="min-h-screen theme-root" data-theme={resolvedTheme}>
+        {renderHeader()}
+
+        <datalist id="faculty-type-options">
+          {[...FACULTY_TYPES, 'Professor', 'Laboratory Instructor', 'Contractual'].map(t => <option key={t} value={t} />)}
+        </datalist>
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-6">
+          {(() => {
+            const showAge = allFaculty.some(f => f.birthYear);
+            const thisYear = new Date().getFullYear();
+            const typeCounts = new Map<string, number>();
+            allFaculty.filter(f => !isRetiredNow(f)).forEach(f => typeCounts.set(facultyTypeOf(f), (typeCounts.get(facultyTypeOf(f)) || 0) + 1));
+            const typeTabs = ['all', ...FACULTY_TYPES, ...(typeCounts.get('Other') ? ['Other'] : [])];
+            const typeTone = (t: string) => t === 'Associate Professor' ? 'tone-violet' : t === 'Assistant Professor' ? 'tone-blue' : t === 'SACT-I' ? 'tone-emerald' : t === 'SACT-II' ? 'tone-cyan' : 'tone-slate';
+            const fmtDate = (iso?: string) => iso ? formatISODateLocal(iso, 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+            const ageOf = (f: Faculty) => (f.birthYear ? thisYear - f.birthYear : undefined);
+            const initialsOf = (name: string) => name.replace(/^(dr|prof)\.?\s+/i, '').split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase();
+            const statusBadges = (f: Faculty) => (
+              <>
+                {isRetiredNow(f) && <span className="tone-badge tone-slate">Retired{f.retiredOn ? ` ${formatISODateLocal(f.retiredOn, 'en-GB', { month: 'short', year: 'numeric' })}` : ''}</span>}
+                {f.dutyExempt && !isRetiredNow(f) && <span className="tone-badge tone-amber">Duty exempt</span>}
+                {f.dutyRule && !isRetiredNow(f) && <span className="tone-badge tone-amber">{f.dutyRule === 'never' ? 'Not for duty' : `Rooms of ${f.minGroupSize || 4}+`}</span>}
+              </>
+            );
+            const sortOptions: [FacultySortBy, string][] = [
+              ['name', 'Name'], ['department', 'Department'], ['designation', 'Type'], ['dutyCount', 'Duties'],
+              ...(showAge ? [['age', 'Age'] as [FacultySortBy, string]] : []), ['joining', 'Date of joining'], ['fid', 'FID']
+            ];
+            const headerSort = (key: FacultySortBy, labelText: string, className = '') => (
+              <th className={`text-left ${className}`}>
+                <button type="button" className="inline-flex items-center gap-1 hover:text-slate-900"
+                  onClick={() => { if (directorySortBy === key) setDirectorySortOrder(directorySortOrder === 'asc' ? 'desc' : 'asc'); else { setDirectorySortBy(key); setDirectorySortOrder(key === 'dutyCount' || key === 'age' ? 'desc' : 'asc'); } }}>
+                  {labelText}
+                  {directorySortBy === key && (directorySortOrder === 'asc' ? <ArrowUpNarrowWide size={13} /> : <ArrowDownWideNarrow size={13} />)}
                 </button>
-              </div>
-            </div>
-          </div>
-        </header>
-
-        <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-8">
-          <div className="theme-card rounded-xl shadow-sm p-6 mb-6">
-            <div className="flex flex-col md:flex-row gap-4">
-              <div className="flex-1 relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={20} />
-                <input
-                  type="text"
-                  placeholder="Search by name, department, or designation..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                />
-              </div>
-              <div className="relative">
-                <Filter className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={20} />
-                <select
-                  value={selectedDepartment}
-                  onChange={(e) => setSelectedDepartment(e.target.value)}
-                  className="pl-10 pr-10 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none appearance-none cursor-pointer min-w-[200px]"
-                >
-                  {departments.map(dept => (
-                    <option key={dept} value={dept}>
-                      {dept === 'all' ? 'All Departments' : dept}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={20} />
-              </div>
-            </div>
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Sort by</label>
-                <select
-                  value={directorySortBy}
-                  onChange={(e) => setDirectorySortBy(e.target.value as FacultySortBy)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                >
-                  <option value="name">Name</option>
-                  <option value="department">Department</option>
-                  <option value="designation">Designation</option>
-                  <option value="dutyCount">Duty Count</option>
-                  <option value="fid">FID</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Order</label>
-                <select
-                  value={directorySortOrder}
-                  onChange={(e) => setDirectorySortOrder(e.target.value as SortOrder)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                >
-                  <option value="asc">Ascending</option>
-                  <option value="desc">Descending</option>
-                </select>
-              </div>
-            </div>
-            <div className="mt-4 flex items-center gap-4 text-sm text-slate-600">
-              <span className="font-medium">
-                Showing {filteredFaculty.length} of {allFaculty.length} faculty members
-              </span>
-              <button
-                onClick={openAddFacultyModal}
-                disabled={!isFullAdmin}
-                className="ml-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors font-medium text-sm"
-              >
-                <Plus size={16} />
-                {isFullAdmin ? 'Add Faculty' : 'Add Faculty (Admin only)'}
-              </button>
-            </div>
-          </div>
-
-          {isAdminMode && (
-            <details className="theme-card rounded-xl shadow-sm p-4 sm:p-6 mb-6">
-              <summary className="cursor-pointer list-none flex items-center justify-between gap-2">
-                <span className="font-bold text-slate-900 flex items-center gap-2">
-                  <Shield size={18} />
-                  Don&apos;t pair ({avoidPairs.length})
-                </span>
-                <ChevronDown size={16} className="text-slate-500" />
-              </summary>
-              <p className="text-xs text-slate-500 mt-2 mb-3">
-                Admin and Exam in-charge only. These two are not put in the same room, except in an emergency (the app asks first, and Smart Fill reports it).
-                Stored encrypted on the server for Admin and Exam in-charge only; never shown to other roles and never printed.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-2 mb-3">
-                {[{ v: dontPairA, set: setDontPairA, other: dontPairB }, { v: dontPairB, set: setDontPairB, other: dontPairA }].map((sel, i) => (
-                  <select
-                    key={`dont-sel-${i}`}
-                    value={sel.v}
-                    onChange={(e) => sel.set(e.target.value)}
-                    className="flex-1 min-w-0 px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                  >
-                    <option value="">{i === 0 ? 'First teacher…' : 'Second teacher…'}</option>
-                    {[...allFaculty]
-                      .filter(f => !f.retired && f.id !== sel.other)
-                      .sort((x, y) => x.name.localeCompare(y.name))
-                      .map(f => <option key={`dont-${i}-${f.id}`} value={f.id}>{f.name} ({f.department})</option>)}
-                  </select>
-                ))}
-                <button
-                  type="button"
-                  disabled={!dontPairA || !dontPairB || dontPairA === dontPairB || isAvoidPair(avoidPairs, dontPairA, dontPairB)}
-                  onClick={() => { addAvoidPair(dontPairA, dontPairB); setDontPairA(''); setDontPairB(''); }}
-                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-medium"
-                >
-                  Add
-                </button>
-              </div>
-              {avoidPairs.length === 0 ? (
-                <p className="text-sm text-slate-500">No pairs yet.</p>
-              ) : (
-                <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-                  {avoidPairs.map(p => (
-                    <div key={`dontrow-${p.a}-${p.b}`} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-                      <span className="text-slate-800 min-w-0">
-                        {facultyById.get(p.a)?.name || p.a} <span className="text-slate-400">✕</span> {facultyById.get(p.b)?.name || p.b}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => removeAvoidPair(p.a, p.b)}
-                        className="p-1.5 rounded text-rose-600 hover:bg-rose-50 shrink-0"
-                        aria-label="Remove pair"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </details>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {sortedDirectoryFaculty.map((faculty) => (
-              <div
-                key={faculty.id}
-                onClick={() => setSelectedFaculty(faculty)}
-                className="theme-card rounded-xl p-6 hover:shadow-lg hover:border-blue-300 transition-all cursor-pointer group"
-              >
-                <div className="flex items-start gap-4">
-                  <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-full flex items-center justify-center text-white font-bold text-lg flex-shrink-0">
-                    {faculty.name.split(' ').map(n => n[0]).join('').substring(0, 2)}
+              </th>
+            );
+            return (
+              <>
+                <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
+                  <div>
+                    <h1 className="text-xl font-semibold text-slate-900">Faculty</h1>
+                    <p className="text-sm text-slate-500">{allFaculty.filter(f => !isRetiredNow(f)).length} in service · {allFaculty.filter(isRetiredNow).length} retired</p>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="font-semibold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
-                      {faculty.name}
-                    </h3>
-                    {faculty.dutyExempt && !faculty.retired && (
-                      <span className="inline-block mt-1 mr-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[11px] font-semibold">
-                        Exempt from exam duty
-                      </span>
-                    )}
-                    {faculty.retired && (
-                      <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[11px] font-semibold">
-                        Retired{faculty.retiredOn ? ` · ${formatISODateLocal(faculty.retiredOn, 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
-                      </span>
-                    )}
-                    <p className="text-sm text-slate-600 mt-1">{faculty.designation}</p>
-                    <div className="mt-3 space-y-2">
-                      <div className="flex items-center gap-2 text-sm">
-                        <Building2 size={14} className="text-slate-400" />
-                        <span className="text-slate-700">{faculty.department}</span>
-                      </div>
-                      {faculty.fid && (
-                        <div className="flex items-center gap-2 text-sm">
-                          <Clock size={14} className="text-slate-400" />
-                          <span className="text-slate-700">FID: {faculty.fid}</span>
+                  {isFullAdmin && (
+                    <button onClick={openAddFacultyModal} className="btn-primary"><Plus size={16} />Add faculty</button>
+                  )}
+                </div>
+
+                <div className="theme-card rounded-xl p-3 sm:p-4 mb-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex-1 relative">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={16} />
+                      <input
+                        type="text"
+                        placeholder="Search name, department, ID…"
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 sm:flex gap-2">
+                      <select value={selectedDepartment} onChange={(e) => setSelectedDepartment(e.target.value)}
+                        className="px-3 py-2 border border-slate-300 rounded-lg text-sm sm:min-w-[170px]" aria-label="Department">
+                        {departments.map(dept => <option key={dept} value={dept}>{dept === 'all' ? 'All departments' : dept}</option>)}
+                      </select>
+                      <select value={directoryStatus} onChange={(e) => setDirectoryStatus(e.target.value as 'active' | 'retired' | 'all')}
+                        className="px-3 py-2 border border-slate-300 rounded-lg text-sm" aria-label="Status">
+                        <option value="active">In service</option>
+                        <option value="retired">Retired</option>
+                        <option value="all">Everyone</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-0.5 flex-1" role="tablist" aria-label="Faculty type">
+                      {typeTabs.map(t => (
+                        <button key={t} type="button" role="tab" aria-selected={directoryType === t} onClick={() => setDirectoryType(t)}
+                          className={`chip shrink-0 ${directoryType === t ? 'is-active' : ''}`}>
+                          {t === 'all' ? 'All types' : t}
+                          <span className="chip-count">{t === 'all' ? allFaculty.filter(f => !isRetiredNow(f)).length : typeCounts.get(t) || 0}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="hidden md:inline-flex rounded-lg border border-slate-300 p-0.5 shrink-0" role="group" aria-label="View">
+                      <button type="button" onClick={() => setDirectoryView('table')} className={`seg ${directoryView === 'table' ? 'is-active' : ''}`}>Table</button>
+                      <button type="button" onClick={() => setDirectoryView('cards')} className={`seg ${directoryView === 'cards' ? 'is-active' : ''}`}>Cards</button>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 md:hidden">
+                    <label htmlFor="dir-sort" className="text-xs text-slate-500">Sort</label>
+                    <select id="dir-sort" value={directorySortBy} onChange={e => setDirectorySortBy(e.target.value as FacultySortBy)} className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg text-sm">
+                      {sortOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                    </select>
+                    <button type="button" onClick={() => setDirectorySortOrder(directorySortOrder === 'asc' ? 'desc' : 'asc')}
+                      className="p-1.5 rounded-lg border border-slate-300 text-slate-600" aria-label="Change sort order">
+                      {directorySortOrder === 'asc' ? <ArrowUpNarrowWide size={16} /> : <ArrowDownWideNarrow size={16} />}
+                    </button>
+                  </div>
+                  <div className="text-xs text-slate-500">Showing {sortedDirectoryFaculty.length} of {allFaculty.length}</div>
+                </div>
+
+                {can(userRole, 'dontPairs') && !can(userRole, 'manageDontPairs') && avoidPairs.length > 0 && (
+                  <details className="theme-card rounded-xl p-3 sm:p-4 mb-4">
+                    <summary className="cursor-pointer list-none flex items-center justify-between gap-2 text-sm font-semibold text-slate-900">
+                      <span className="flex items-center gap-2"><Shield size={16} />Don&apos;t-pair list ({avoidPairs.length})</span>
+                      <ChevronDown size={16} className="text-slate-500" />
+                    </summary>
+                    <p className="text-xs text-slate-500 mt-2 mb-2">Confidential. Visible to the Admin, Exam in-charge and Exam Committee only; the Admin maintains it.</p>
+                    <ul className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-sm">
+                      {avoidPairs.map(p => (
+                        <li key={`ro-${p.a}-${p.b}`} className="px-3 py-2 text-slate-800">{facultyById.get(p.a)?.name || p.a} <span className="text-slate-400">✕</span> {facultyById.get(p.b)?.name || p.b}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+
+                {sortedDirectoryFaculty.length === 0 ? (
+                  <div className="theme-card rounded-xl p-10 text-center text-sm text-slate-500">No faculty match these filters.</div>
+                ) : (
+                  <>
+                    {directoryView === 'table' && (
+                      <div className="hidden md:block theme-card rounded-xl overflow-hidden">
+                        <div className="overflow-x-auto">
+                          <table className="min-w-full text-sm admin-table directory-table">
+                            <thead>
+                              <tr>
+                                {headerSort('name', 'Name')}
+                                {headerSort('department', 'Department')}
+                                {headerSort('designation', 'Type')}
+                                {showAge && headerSort('age', 'Age', 'text-right')}
+                                {headerSort('joining', 'Joined')}
+                                {headerSort('dutyCount', 'Duties', 'text-right')}
+                                {headerSort('fid', 'FID')}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {sortedDirectoryFaculty.map(f => {
+                                const service = yearsSince(f.joiningDate);
+                                return (
+                                  <tr key={f.id} onClick={() => setSelectedFaculty(f)} className={`cursor-pointer ${isRetiredNow(f) ? 'opacity-60' : ''}`}>
+                                    <td>
+                                      <div className="flex items-center gap-3">
+                                        <span className="avatar avatar-sm">{initialsOf(f.name)}</span>
+                                        <div className="min-w-0">
+                                          <div className="font-medium text-slate-900 truncate">{f.name}</div>
+                                          <div className="flex flex-wrap gap-1 mt-0.5 items-center">
+                                            <span className="text-xs text-slate-500">{f.id}{f.gender ? ` · ${f.gender}` : ''}{f.facultyShift ? ` · ${f.facultyShift}` : ''}</span>
+                                            {statusBadges(f)}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+                                    <td className="text-slate-700">{f.department}</td>
+                                    <td><span className={`tone-badge ${typeTone(facultyTypeOf(f))}`}>{f.designation}</span></td>
+                                    {showAge && <td className="text-right tabular-nums text-slate-700">{ageOf(f) ?? '—'}</td>}
+                                    <td className="whitespace-nowrap">
+                                      <div className="text-slate-700">{fmtDate(f.joiningDate)}</div>
+                                      {service !== undefined && <div className="text-xs text-slate-500">{service} yr{service === 1 ? '' : 's'} of service</div>}
+                                    </td>
+                                    <td className="text-right tabular-nums font-semibold text-slate-900">{f.dutyCount || 0}</td>
+                                    <td className="text-slate-600 text-xs">{f.fid || '—'}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
                         </div>
-                      )}
-                      <div className="flex items-center gap-2 text-sm">
-                        <ClipboardList size={14} className="text-blue-500" />
-                        <span className="text-blue-600 font-semibold">{faculty.dutyCount} duties</span>
                       </div>
+                    )}
+                    <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 ${directoryView === 'table' ? 'md:hidden' : ''}`}>
+                      {sortedDirectoryFaculty.map(f => {
+                        const service = yearsSince(f.joiningDate);
+                        return (
+                          <button type="button" key={f.id} onClick={() => setSelectedFaculty(f)}
+                            className={`theme-card faculty-card rounded-xl p-4 text-left w-full ${isRetiredNow(f) ? 'opacity-60' : ''}`}>
+                            <div className="flex items-start gap-3">
+                              <span className="avatar">{initialsOf(f.name)}</span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="font-semibold text-slate-900 leading-snug">{f.name}</div>
+                                  <div className="text-right shrink-0">
+                                    <div className="text-lg font-semibold text-slate-900 tabular-nums leading-none">{f.dutyCount || 0}</div>
+                                    <div className="text-[11px] text-slate-500">duties</div>
+                                  </div>
+                                </div>
+                                <div className="text-sm text-slate-600">{f.department}</div>
+                                <div className="flex flex-wrap gap-1 mt-2">
+                                  <span className={`tone-badge ${typeTone(facultyTypeOf(f))}`}>{f.designation}</span>
+                                  {statusBadges(f)}
+                                </div>
+                              </div>
+                            </div>
+                            <dl className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-200 text-xs">
+                              <div><dt className="text-slate-500">Joined</dt><dd className="text-slate-800 font-medium">{f.joiningDate ? formatISODateLocal(f.joiningDate, 'en-GB', { month: 'short', year: 'numeric' }) : '—'}</dd></div>
+                              <div><dt className="text-slate-500">Service</dt><dd className="text-slate-800 font-medium">{service !== undefined ? `${service} yrs` : '—'}</dd></div>
+                              {showAge
+                                ? <div><dt className="text-slate-500">Age</dt><dd className="text-slate-800 font-medium">{ageOf(f) ?? '—'}</dd></div>
+                                : <div><dt className="text-slate-500">FID</dt><dd className="text-slate-800 font-medium truncate">{f.fid || '—'}</dd></div>}
+                            </dl>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+                  </>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {isAddFacultyOpen && (
@@ -5340,6 +5812,7 @@ export default function DutyRoster() {
                     <input
                       type="text"
                       value={newFacultyForm.designation}
+                      list="faculty-type-options"
                       onChange={(e) => setNewFacultyForm(v => ({ ...v, designation: e.target.value }))}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                       placeholder="e.g., Assistant Professor"
@@ -5431,7 +5904,7 @@ export default function DutyRoster() {
                           value={newUnavailableDateInput}
                           onChange={(e) => setNewUnavailableDateInput(e.target.value)}
                           className="w-full px-3 py-2 pr-10 border border-slate-300 rounded-lg text-sm no-native-calendar-icon"
-                          style={{ colorScheme: theme === 'dark' || theme === 'nord' || theme === 'forest' ? 'dark' : 'light' }}
+                          style={{ colorScheme: resolvedTheme === 'dark' || resolvedTheme === 'nord' || resolvedTheme === 'forest' ? 'dark' : 'light' }}
                         />
                         <button
                           type="button"
@@ -5500,66 +5973,61 @@ export default function DutyRoster() {
 
         {selectedFaculty && (
           <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[60] flex items-end sm:items-center justify-center sm:p-4"
             onClick={() => {
               setSelectedFaculty(null);
               setIsEditingFaculty(false);
             }}
           >
-            <div className="theme-card rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-              <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white p-8 rounded-t-2xl">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start gap-4">
-                    <div className="w-16 h-16 bg-white/20 rounded-full flex items-center justify-center text-white font-bold text-2xl backdrop-blur-sm">
-                      {selectedFaculty.name.split(' ').map(n => n[0]).join('').substring(0, 2)}
-                    </div>
-                    <div>
-                      <h2 className="text-2xl font-bold">{selectedFaculty.name}</h2>
-                      <p className="text-blue-100 mt-1">{selectedFaculty.designation}</p>
+            <div className="theme-card w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+              <div className="sticky top-0 z-10 theme-card border-x-0 border-t-0 rounded-t-2xl px-5 sm:px-6 py-4 border-b border-slate-200">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="avatar avatar-lg">{selectedFaculty.name.replace(/^(dr|prof)\.?\s+/i, '').split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase()}</span>
+                    <div className="min-w-0">
+                      <h2 className="text-lg font-semibold text-slate-900 leading-snug">{selectedFaculty.name}</h2>
+                      <p className="text-sm text-slate-500">{selectedFaculty.designation} · {selectedFaculty.department}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {isAdminMode && isEditingFaculty ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isFullAdmin && isEditingFaculty ? (
                       <>
-                        <button
-                          onClick={cancelEditFaculty}
-                          className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-sm font-medium"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          onClick={saveEditedFaculty}
-                          className="px-3 py-1.5 rounded-lg bg-white text-blue-700 hover:bg-blue-50 text-sm font-semibold"
-                        >
-                          Save
-                        </button>
+                        <button onClick={cancelEditFaculty} className="btn-secondary">Cancel</button>
+                        <button onClick={saveEditedFaculty} className="btn-primary"><Save size={15} />Save</button>
                       </>
-                    ) : isAdminMode ? (
-                      <button
-                        onClick={startEditFaculty}
-                        className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-sm font-medium"
-                      >
-                        Edit
-                      </button>
-                    ) : (
-                      <span className="px-2.5 py-1 rounded-md bg-white/20 text-white text-xs font-semibold">
-                        Viewer mode
-                      </span>
-                    )}
+                    ) : isFullAdmin ? (
+                      <button onClick={startEditFaculty} className="btn-secondary">Edit</button>
+                    ) : null}
                     <button
                       onClick={() => {
                         setSelectedFaculty(null);
                         setIsEditingFaculty(false);
                       }}
-                      className="text-white/80 hover:text-white transition-colors"
+                      className="p-2 rounded-lg text-slate-500 hover:bg-slate-100"
+                      aria-label="Close"
                     >
-                      <X size={24} />
+                      <X size={18} />
                     </button>
                   </div>
                 </div>
+                {!isEditingFaculty && (
+                  <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4">
+                    {[
+                      ['Duties', String(selectedFaculty.dutyCount || 0)],
+                      ['Joined', selectedFaculty.joiningDate ? formatISODateLocal(selectedFaculty.joiningDate, 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'],
+                      ['Service', yearsSince(selectedFaculty.joiningDate) !== undefined ? `${yearsSince(selectedFaculty.joiningDate)} years` : '—'],
+                      ['Age', selectedFaculty.birthYear ? `about ${new Date().getFullYear() - selectedFaculty.birthYear}` : '—']
+                    ].map(([k, v]) => (
+                      <div key={k} className="theme-panel rounded-lg px-3 py-2">
+                        <dt className="text-[11px] text-slate-500">{k}</dt>
+                        <dd className="text-sm font-semibold text-slate-900">{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
               </div>
-              
-              <div className="p-8 space-y-6">
+
+              <div className="p-5 sm:p-6 space-y-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-slate-600 text-sm font-medium">
@@ -5648,6 +6116,7 @@ export default function DutyRoster() {
                         <input
                           type="text"
                           value={facultyEdit.designation}
+                          list="faculty-type-options"
                           onChange={(e) => setFacultyEdit(v => ({ ...v, designation: e.target.value }))}
                           className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                         />
@@ -5697,6 +6166,15 @@ export default function DutyRoster() {
                         <div className="text-[11px] text-slate-500 mt-1">Keeps senior teachers on lower floors in Smart Fill.</div>
                       </div>
                       <div>
+                        <label className="block text-xs text-slate-600 mb-1">Date of joining</label>
+                        <input
+                          type="date"
+                          value={facultyEdit.joiningDate}
+                          onChange={(e) => setFacultyEdit(v => ({ ...v, joiningDate: e.target.value }))}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                        />
+                      </div>
+                      <div>
                         <label className="block text-xs text-slate-600 mb-1">Faculty Shift</label>
                         <select
                           value={facultyEdit.facultyShift}
@@ -5719,7 +6197,7 @@ export default function DutyRoster() {
                                 value={unavailableDateInput}
                                 onChange={(e) => setUnavailableDateInput(e.target.value)}
                                 className="w-full px-3 py-2 pr-10 border border-slate-300 rounded-lg text-sm no-native-calendar-icon"
-                                style={{ colorScheme: theme === 'dark' || theme === 'nord' || theme === 'forest' ? 'dark' : 'light' }}
+                                style={{ colorScheme: resolvedTheme === 'dark' || resolvedTheme === 'nord' || resolvedTheme === 'forest' ? 'dark' : 'light' }}
                               />
                               <button
                                 type="button"
@@ -5842,7 +6320,7 @@ export default function DutyRoster() {
                           value={retireDateInput}
                           onChange={(e) => setRetireDateInput(e.target.value)}
                           className="px-2 py-1 border border-slate-300 rounded-lg text-sm"
-                          style={{ colorScheme: theme === 'dark' || theme === 'nord' || theme === 'forest' ? 'dark' : 'light' }}
+                          style={{ colorScheme: resolvedTheme === 'dark' || resolvedTheme === 'nord' || resolvedTheme === 'forest' ? 'dark' : 'light' }}
                         />
                         <button
                           type="button"
@@ -5871,6 +6349,35 @@ export default function DutyRoster() {
                         Exempt from exam duty
                         <span className="text-xs text-slate-500">(Smart Fill skips; can still be placed by hand)</span>
                       </label>
+                    )}
+                    {!selectedFaculty.retired && isFullAdmin && (
+                      <div className="mt-3 theme-panel rounded-lg p-3 space-y-2">
+                        <label className="block text-xs font-medium text-slate-600" htmlFor="duty-rule">Special duty arrangement</label>
+                        <select
+                          id="duty-rule"
+                          value={selectedFaculty.dutyRule || ''}
+                          onChange={(e) => setFacultyArrangement(selectedFaculty, { dutyRule: (e.target.value || undefined) as Faculty['dutyRule'] })}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                        >
+                          <option value="">None</option>
+                          <option value="never">Never put on exam duty (warn if placed)</option>
+                          <option value="groupOnly">Only in rooms with 4 or more invigilators</option>
+                        </select>
+                        <input
+                          type="text"
+                          defaultValue={selectedFaculty.dutyNote || ''}
+                          key={`note-${selectedFaculty.id}`}
+                          placeholder="Private note (only the Admin sees this)"
+                          onBlur={(e) => { if ((e.target.value || '') !== (selectedFaculty.dutyNote || '')) setFacultyArrangement(selectedFaculty, { dutyNote: e.target.value.trim() || undefined }); }}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                        />
+                        <p className="text-[11px] text-slate-500">Others only see a neutral label; the note is never sent to other roles or printed.</p>
+                      </div>
+                    )}
+                    {!selectedFaculty.retired && !isFullAdmin && selectedFaculty.dutyRule && (
+                      <p className="mt-3 text-sm text-slate-700">
+                        <span className="tone-badge tone-amber">{selectedFaculty.dutyRule === 'never' ? 'Not for exam duty' : `Rooms of ${selectedFaculty.minGroupSize || 4}+ only`}</span>
+                      </p>
                     )}
                   </div>
                 )}
@@ -5995,64 +6502,15 @@ export default function DutyRoster() {
             </div>
           </div>
         )}
-        {renderSettingsPanel()}{renderRoomPlanImport()}
+        {renderRoomPlanImport()}
       </div>
     );
   }
 
   if (viewMode === 'about') {
     return (
-      <div className="min-h-screen theme-root relative" data-theme={theme}>
-        <header className="theme-header border-b sticky top-0 z-50 shadow-sm">
-          <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-8 w-full md:w-auto">
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{settings.college.shortName} Duty Roster</h1>
-                <nav className="flex flex-wrap gap-1">
-                  <button onClick={() => setViewMode('dashboard')} className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2">
-                    <LayoutDashboard size={18} />Dashboard
-                  </button>
-                  <button onClick={() => setViewMode('roster')} className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2">
-                    <ClipboardList size={18} />Duty Roster
-                  </button>
-                  <button onClick={() => setViewMode('directory')} className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2">
-                    <Users size={18} />Faculty Directory
-                  </button>
-                  <button onClick={() => setViewMode('about')} className="px-4 py-2 rounded-lg bg-blue-100 text-blue-700 font-medium flex items-center gap-2">
-                    <Info size={18} />About
-                  </button>
-                </nav>
-              </div>
-              <div className="flex items-center gap-2 w-full md:w-auto">
-                <span title={session?.email || ''} className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-blue-100 text-blue-800 border-blue-200 whitespace-nowrap">
-                  {session?.roleLabel || '…'}
-                </span>
-                {session?.facultyId && (
-                  <a href="/my-duties" className="px-3 py-2 rounded-lg text-slate-700 border border-slate-300 hover:bg-slate-100 transition-colors text-sm font-medium whitespace-nowrap">
-                    My duties
-                  </a>
-                )}
-                {can(userRole, 'manageSettings') && (
-                  <button onClick={openSettings} className="px-3 py-2 rounded-lg text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-colors text-sm font-medium">
-                    Settings
-                  </button>
-                )}
-                <select value={theme} onChange={(e) => setTheme(e.target.value)} className="px-3 py-2 rounded-lg border border-slate-300 text-sm">
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                  <option value="nord">Nord</option>
-                  <option value="forest">Forest</option>
-                  <option value="solar">Solar</option>
-                  <option value="cool">Cool</option>
-                  <option value="latte">Latte</option>
-                </select>
-                <button onClick={handleLogout} className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors text-sm font-medium">
-                  Logout
-                </button>
-              </div>
-            </div>
-          </div>
-        </header>
+      <div className="min-h-screen theme-root relative" data-theme={resolvedTheme}>
+        {renderHeader()}
 
         <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-8 space-y-6">
 
@@ -6579,96 +7037,15 @@ export default function DutyRoster() {
           </section>
 
         </div>
-        {renderSettingsPanel()}{renderRoomPlanImport()}
+        {renderRoomPlanImport()}
       </div>
     );
   }
 
   // Duty Roster View with Drag-Drop
   return (
-    <div className="min-h-screen theme-root" data-theme={theme}>
-      <header className="theme-header border-b sticky top-0 z-50 shadow-sm">
-          <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4">
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-8 w-full md:w-auto">
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{settings.college.shortName} Duty Roster</h1>
-              <nav className="flex flex-wrap gap-1">
-                <button
-                  onClick={() => setViewMode('dashboard')}
-                  className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2"
-                >
-                  <LayoutDashboard size={18} />
-                  Dashboard
-                </button>
-                <button
-                  onClick={() => setViewMode('roster')}
-                  className="px-4 py-2 rounded-lg bg-blue-100 text-blue-700 font-medium flex items-center gap-2"
-                >
-                  <ClipboardList size={18} />
-                  Duty Roster
-                </button>
-                <button
-                  onClick={() => setViewMode('directory')}
-                  className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2"
-                >
-                  <Users size={18} />
-                  Faculty Directory
-                </button>
-                <button
-                  onClick={() => setViewMode('about')}
-                  className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors flex items-center gap-2"
-                >
-                  <Info size={18} />
-                  About
-                </button>
-              </nav>
-            </div>
-            <div className="flex items-center gap-2 w-full md:w-auto">
-              <span
-                title={session?.email || ''}
-                className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-blue-100 text-blue-800 border-blue-200 whitespace-nowrap"
-              >
-                {session?.roleLabel || '…'}
-              </span>
-              {session?.facultyId && (
-                <a
-                  href="/my-duties"
-                  className="px-3 py-2 rounded-lg text-slate-700 border border-slate-300 hover:bg-slate-100 transition-colors text-sm font-medium whitespace-nowrap"
-                >
-                  My duties
-                </a>
-              )}
-              {can(userRole, 'manageSettings') && (
-                <button
-                  onClick={openSettings}
-                  className="px-3 py-2 rounded-lg text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-colors text-sm font-medium"
-                >
-                  Settings
-                </button>
-              )}
-              <select
-                value={theme}
-                onChange={(e) => setTheme(e.target.value)}
-                className="px-3 py-2 rounded-lg border border-slate-300 text-sm"
-              >
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-                <option value="nord">Nord</option>
-                <option value="forest">Forest</option>
-                <option value="solar">Solar</option>
-                <option value="cool">Cool</option>
-                <option value="latte">Latte</option>
-              </select>
-              <button
-                onClick={handleLogout}
-                className="px-4 py-2 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors text-sm font-medium"
-              >
-                Logout
-              </button>
-            </div>
-            </div>
-          </div>
-        </header>
+    <div className="min-h-screen theme-root" data-theme={resolvedTheme}>
+      {renderHeader()}
 
       <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-8">
         <div className="theme-card rounded-xl shadow-sm p-6 mb-6">
@@ -6928,11 +7305,24 @@ export default function DutyRoster() {
                   <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
                     <div className="font-semibold flex items-center gap-2 mb-1">
                       <AlertCircle size={16} />
-                      Don&apos;t-pair clash{clashes.length > 1 ? 'es' : ''} (admin only)
+                      Don&apos;t-pair clash{clashes.length > 1 ? 'es' : ''}
                     </div>
                     {clashes.map((c, i) => (
                       <div key={`clash-${i}`}>Shift {c.shift}, Room {c.roomNo}: {c.a} &amp; {c.b}</div>
                     ))}
+                  </div>
+                );
+              })()}
+              {isAdminMode && (() => {
+                const issues = arrangementIssuesNow();
+                if (issues.length === 0) return null;
+                return (
+                  <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                    <div className="font-semibold flex items-center gap-2 mb-1">
+                      <AlertCircle size={16} />
+                      Special duty arrangement{issues.length > 1 ? 's' : ''} not followed
+                    </div>
+                    {issues.map((m, i) => <div key={`arr-${i}`}>{m}</div>)}
                   </div>
                 );
               })()}
@@ -7139,17 +7529,19 @@ export default function DutyRoster() {
                   <Printer size={18} />
                   Preview & Print
                 </button>
-                <button
-                  onClick={handleSaveAndPrint}
-                  disabled={!canGenerate || !isAdminMode}
-                  className="w-full mt-3 flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors shadow-lg shadow-blue-600/30"
-                >
-                  <Printer size={18} />
-                  {isAdminMode ? 'Save & Print' : 'Save & Print (Admin only)'}
-                </button>
+                {isAdminMode && (
+                  <button
+                    onClick={handleSaveAndPrint}
+                    disabled={!canGenerate}
+                    className="w-full mt-3 flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors shadow-sm"
+                  >
+                    <Printer size={18} />
+                    Save & Print
+                  </button>
+                )}
                 {!isAdminMode && (
-                  <div className="mt-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 p-3 rounded-lg">
-                    Viewer mode can preview rosters but cannot save or overwrite saved rosters.
+                  <div className="mt-3 text-xs text-slate-500">
+                    You can view and print rosters. Saving is done by the exam office.
                   </div>
                 )}
                 
@@ -7165,7 +7557,7 @@ export default function DutyRoster() {
           </div>
         </div>
       </div>
-      {renderSettingsPanel()}{renderRoomPlanImport()}
+      {renderRoomPlanImport()}
     </div>
   );
 }
