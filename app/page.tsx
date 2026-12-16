@@ -6941,93 +6941,80 @@ export default function DutyRoster() {
 
           <div className="space-y-6">
             <div className="theme-card rounded-xl shadow-sm p-4 sm:p-6 lg:sticky lg:top-24 lg:flex lg:flex-col lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto [&>*]:shrink-0">
-              <div className="mb-3 flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="font-bold text-slate-900 flex items-center gap-2">
-                    <Users size={20} />
-                    Available Faculty ({visibleAvailableFaculty.length})
-                  </h2>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    {formatISODateLocal(selectedDate, 'en-GB', { weekday: 'short', month: 'short', day: 'numeric' })}
-                  </div>
-                </div>
-                <button
-                  onClick={() => setAvailableSearchOpen(v => !v)}
-                  className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors ${
-                    availableSearchOpen
-                      ? 'border-blue-300 text-blue-700 bg-blue-50'
-                      : 'border-slate-300 text-slate-600 hover:text-blue-700 hover:border-blue-300 hover:bg-blue-50'
-                  }`}
-                  title="Search available faculty"
-                  aria-label="Search available faculty"
-                >
-                  <Search size={16} />
-                </button>
+              <div className="mb-3 flex items-baseline justify-between gap-2">
+                <h2 className="font-bold text-slate-900 flex items-center gap-2">
+                  <Users size={20} />
+                  Available Faculty ({visibleAvailableFaculty.length})
+                </h2>
+                <span className="text-xs text-slate-500 shrink-0">
+                  {formatISODateLocal(selectedDate, 'en-GB', { weekday: 'short', month: 'short', day: 'numeric' })}
+                </span>
               </div>
-              {availableSearchOpen && (
-                <div className="mb-3">
+
+              {/* Search + option chips on one line. The search box widens to the full row while focused. */}
+              <div className="flex items-center gap-1.5 mb-2">
+                <div
+                  className={`relative min-w-0 transition-all duration-200 ${
+                    availableSearchOpen ? 'flex-1' : 'flex-1 max-w-[9rem]'
+                  }`}
+                >
+                  <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   <input
                     type="text"
-                    autoFocus
                     value={availableSearchTerm}
+                    onFocus={() => setAvailableSearchOpen(true)}
+                    onBlur={() => setAvailableSearchOpen(false)}
+                    onKeyDown={(e) => { if (e.key === 'Escape') { setAvailableSearchTerm(''); (e.target as HTMLInputElement).blur(); } }}
                     onChange={(e) => setAvailableSearchTerm(e.target.value)}
-                    placeholder="Search name, department, ID..."
-                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                    placeholder={availableSearchOpen ? 'Search name, department, ID...' : 'Search'}
+                    aria-label="Search available faculty"
+                    className={`w-full pl-7 ${availableSearchTerm ? 'pr-7' : 'pr-2'} py-1 border rounded-full text-sm outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
+                      availableSearchTerm ? 'border-blue-400' : 'border-slate-300'
+                    }`}
                   />
+                  {availableSearchTerm && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setAvailableSearchTerm('')}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-700"
+                      aria-label="Clear search"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
                 </div>
-              )}
-
-              {/* Compact option chips */}
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                <button
-                  type="button"
-                  onClick={() => setAllowRepeatDuty(v => !v)}
-                  aria-pressed={allowRepeatDuty}
-                  title="Allow the same teacher in more than one slot on this date"
-                  className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
-                    allowRepeatDuty
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-transparent text-slate-600 border-slate-300 hover:border-blue-300'
-                  }`}
-                >
-                  {allowRepeatDuty ? <Check size={12} /> : <Repeat size={12} />}
-                  Repeat duty
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowAllFaculty(v => !v)}
-                  aria-pressed={showAllFaculty}
-                  title="Show all faculty, ignoring FID days (recess / Sunday duty)"
-                  className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
-                    showAllFaculty
-                      ? 'bg-blue-600 text-white border-blue-600'
-                      : 'bg-transparent text-slate-600 border-slate-300 hover:border-blue-300'
-                  }`}
-                >
-                  {showAllFaculty ? <Check size={12} /> : <CalendarOff size={12} />}
-                  Ignore FID
-                </button>
-                {!isCompactScreen && (
-                  <div className="inline-flex rounded-full border border-slate-300 p-0.5 ml-auto" role="group" aria-label="Assignment mode">
+                {!availableSearchOpen && (
+                  <>
                     <button
-                      onClick={() => setAssignmentMode('dragdrop')}
-                      title="Drag faculty cards onto slots"
-                      className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${
-                        assignmentMode === 'dragdrop' ? 'bg-blue-600 text-white' : 'text-slate-600'
+                      type="button"
+                      onClick={() => setAllowRepeatDuty(v => !v)}
+                      aria-pressed={allowRepeatDuty}
+                      title="Repeat duty: allow the same teacher in more than one slot on this date"
+                      className={`inline-flex items-center gap-1 shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
+                        allowRepeatDuty
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-transparent text-slate-600 border-slate-300 hover:border-blue-300'
                       }`}
                     >
-                      Drag
+                      {allowRepeatDuty ? <Check size={12} /> : <Repeat size={12} />}
+                      Repeat
                     </button>
                     <button
-                      onClick={() => setAssignmentMode('dropdown')}
-                      title="Pick faculty from a dropdown in each slot"
-                      className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${
-                        assignmentMode === 'dropdown' ? 'bg-blue-600 text-white' : 'text-slate-600'
+                      type="button"
+                      onClick={() => setShowAllFaculty(v => !v)}
+                      aria-pressed={showAllFaculty}
+                      title="Ignore FID: show all faculty, ignoring FID days (recess / Sunday duty)"
+                      className={`inline-flex items-center gap-1 shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
+                        showAllFaculty
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-transparent text-slate-600 border-slate-300 hover:border-blue-300'
                       }`}
                     >
-                      List
+                      {showAllFaculty ? <Check size={12} /> : <CalendarOff size={12} />}
+                      Ignore FID
                     </button>
-                  </div>
+                  </>
                 )}
               </div>
 
@@ -7055,6 +7042,28 @@ export default function DutyRoster() {
                 >
                   {availableSortOrder === 'asc' ? <ArrowUpNarrowWide size={16} /> : <ArrowDownWideNarrow size={16} />}
                 </button>
+                {!isCompactScreen && (
+                  <div className="inline-flex shrink-0 rounded-full border border-slate-300 p-0.5" role="group" aria-label="Assignment mode">
+                    <button
+                      onClick={() => setAssignmentMode('dragdrop')}
+                      title="Drag faculty cards onto slots"
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${
+                        assignmentMode === 'dragdrop' ? 'bg-blue-600 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      Drag
+                    </button>
+                    <button
+                      onClick={() => setAssignmentMode('dropdown')}
+                      title="Pick faculty from a dropdown in each slot"
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${
+                        assignmentMode === 'dropdown' ? 'bg-blue-600 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      List
+                    </button>
+                  </div>
+                )}
               </div>
 
               {isCompactScreen && (
