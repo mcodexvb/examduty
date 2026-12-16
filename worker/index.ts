@@ -366,7 +366,8 @@ const routes: Record<string, (req: Request, env: Env) => Promise<Response>> = {
   'GET /api/session': async (req, env) => {
     const user = await currentUser(req, env);
     if (!user) return json({ error: 'Unauthorized' }, 401, { 'set-cookie': cookieHeader(req, '', 0) });
-    return json({ email: user.email, name: user.name, role: user.role, roleLabel: ROLE_LABELS[user.role], facultyId: user.facultyId, permissions: PERMISSIONS[user.role] });
+    const owner = user.via === 'google' && adminEmails(env).includes(normalizeEmail(user.email));
+    return json({ email: user.email, name: user.name, role: user.role, roleLabel: ROLE_LABELS[user.role], facultyId: user.facultyId, permissions: PERMISSIONS[user.role], owner });
   },
 
   'GET /api/blob-backup': async (req, env) => {
@@ -500,10 +501,12 @@ const routes: Record<string, (req: Request, env: Env) => Promise<Response>> = {
     return json({ ok: true });
   },
 
-  // Admin only. ?limit=100&before=<id>&action=<action>&q=<text>
+  // Owner only (an email in ADMIN_EMAILS, signed in with Google) — not other admins.
+  // ?limit=100&before=<id>&action=<action>&q=<text>
   'GET /api/activity': async (req, env) => {
-    const { res } = await needPermission(req, env, 'manageUsers');
+    const { user, res } = await needPermission(req, env, 'manageUsers');
     if (res) return res;
+    if (user!.via !== 'google' || !adminEmails(env).includes(normalizeEmail(user!.email))) return json({ error: 'Only the owner can see the activity log.' }, 403);
     await ensureSchema(env);
     const url = new URL(req.url);
     const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 100));

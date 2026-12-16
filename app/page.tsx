@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Calendar, Users, Printer, Trash2, Plus, Search, Filter, X, ChevronDown, Clock, Building2, UserCircle2, User, AlertCircle, ClipboardList, DoorOpen, UserCheck, GripVertical, History, LayoutDashboard, TrendingUp, Share2, Copy, Check, Info, Shield, ArrowLeftRight, Upload, Download, FileUp, Repeat, CalendarOff, ArrowUpNarrowWide, ArrowDownWideNarrow, Activity, UserCog, ListChecks, IndianRupee, Database, DatabaseBackup, FileDown, Save, EyeOff, ChevronRight, RefreshCw, LogOut, Sun, Moon, Monitor } from 'lucide-react';
+import { Calendar, Users, Printer, Trash2, Plus, Search, Filter, X, ChevronDown, Clock, Building2, UserCircle2, User, AlertCircle, ClipboardList, DoorOpen, UserCheck, GripVertical, History, LayoutDashboard, TrendingUp, Share2, Copy, Check, Info, Shield, ArrowLeftRight, Upload, Download, FileUp, Repeat, CalendarOff, ArrowUpNarrowWide, ArrowDownWideNarrow, Activity, UserCog, ListChecks, IndianRupee, Database, DatabaseBackup, FileDown, Save, EyeOff, ChevronRight, RefreshCw, LogOut, Sun, Moon, Monitor, Menu, CalendarDays, Trophy, Gauge, BarChart3, Sparkles } from 'lucide-react';
 import { getRoomInfo, formatFloor, setActiveRooms } from '@/lib/rooms';
 import { CollegeSettings, DEFAULT_SETTINGS, normalizeSettings } from '@/lib/settings';
 import { getLocalSettings, saveLocalSettings } from '@/lib/settings-local';
@@ -906,6 +906,7 @@ export default function DutyRoster() {
   const [directoryView, setDirectoryView] = useState<'table' | 'cards'>('table');
   const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
   const [activityNext, setActivityNext] = useState<number | null>(null);
   const [activityLoading, setActivityLoading] = useState(false);
@@ -952,7 +953,7 @@ export default function DutyRoster() {
     state: 'idle',
     message: 'Waiting for cloud sync'
   });
-  const [session, setSession] = useState<{ email: string; name?: string; role: Role; roleLabel: string; facultyId?: string } | null>(null);
+  const [session, setSession] = useState<{ email: string; name?: string; role: Role; roleLabel: string; facultyId?: string; owner?: boolean } | null>(null);
   const userRole: Role | null = session?.role ?? null;
   const [settings, setSettings] = useState<CollegeSettings>(DEFAULT_SETTINGS);
   const [settingsDraft, setSettingsDraft] = useState<CollegeSettings>(DEFAULT_SETTINGS);
@@ -1948,13 +1949,9 @@ export default function DutyRoster() {
             ? 'warning'
             : 'info';
   const cloudStatusClasses =
-    cloudStatusTone === 'success'
-      ? 'border-emerald-400/70 bg-emerald-900/40 text-emerald-100'
-      : cloudStatusTone === 'error'
-        ? 'border-red-400/70 bg-red-900/40 text-red-100'
-        : cloudStatusTone === 'warning'
-          ? 'border-amber-400/80 bg-amber-900/35 text-amber-100'
-          : 'border-blue-400/70 bg-blue-900/40 text-blue-100';
+    cloudStatusTone === 'success' ? 'tone-emerald'
+      : cloudStatusTone === 'error' ? 'tone-rose'
+        : cloudStatusTone === 'warning' ? 'tone-amber' : 'tone-blue';
   const cloudStatusLabel =
     blobSyncStatus.state === 'synced'
       ? 'Cloud Synced'
@@ -3377,7 +3374,7 @@ export default function DutyRoster() {
     setAdminSection(section);
     setViewMode('admin');
     if ((section === 'users' || section === 'overview') && !usersState) void loadUsersList();
-    if (section === 'activity' || section === 'overview') void loadActivity(true);
+    if ((section === 'activity' || section === 'overview') && session?.owner) void loadActivity(true);
   };
   const openSettings = () => openAdmin('college');
 
@@ -3388,7 +3385,7 @@ export default function DutyRoster() {
     adminBootRef.current = true;
     setSettingsDraft(normalizeSettings(settings));
     if (!usersState) void loadUsersList();
-    if (!activityItems.length) void loadActivity(true);
+    if (!activityItems.length && session?.owner) void loadActivity(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewMode, userRole]);
 
@@ -3396,7 +3393,7 @@ export default function DutyRoster() {
     setAdminSection(section);
     setSettingsMessage('');
     if (section === 'users' && !usersState) void loadUsersList();
-    if ((section === 'activity' || section === 'overview') && activityItems.length === 0) void loadActivity(true);
+    if ((section === 'activity' || section === 'overview') && activityItems.length === 0 && session?.owner) void loadActivity(true);
   };
 
   const settingsDirty = JSON.stringify(normalizeSettings(settingsDraft)) !== JSON.stringify(normalizeSettings(settings));
@@ -3503,14 +3500,14 @@ export default function DutyRoster() {
                 </p>
                 <div className="text-xs text-slate-500 mt-2">Cloud status: {blobSyncStatus.message}</div>
               </div>
-              <div className="theme-panel rounded-xl p-4">
+              {isOwner && <div className="theme-panel rounded-xl p-4">
                 <div className="text-sm font-semibold text-slate-900 flex items-center gap-2"><Save size={15} />Last roster save</div>
                 <p className="text-sm text-slate-600 mt-2">
                   {lastSave ? <>{lastSave.name || lastSave.email}, {relativeTime(lastSave.at)} — {formatActivityDetail(lastSave)}</> : 'No saves in the recent log.'}
                 </p>
-              </div>
+              </div>}
             </div>
-            <div>
+            {isOwner && <div>
               <div className="flex items-center justify-between mb-2">
                 <h3 className="text-sm font-semibold text-slate-900">Recent activity</h3>
                 <button type="button" onClick={() => goAdminSection('activity')} className="text-sm text-blue-700 hover:underline inline-flex items-center gap-1">
@@ -3520,11 +3517,12 @@ export default function DutyRoster() {
               {activityError ? <p className="text-sm text-rose-600">{activityError}</p>
                 : activityItems.length === 0 ? <p className="text-sm text-slate-500">{activityLoading ? 'Loading…' : 'Nothing logged yet.'}</p>
                 : renderActivityTable(activityItems.slice(0, 8), true)}
-            </div>
+            </div>}
           </div>
         );
 
       case 'activity':
+        if (!isOwner) return null;
         return (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
@@ -3846,10 +3844,14 @@ export default function DutyRoster() {
     return null;
   };
 
+  const isOwner = Boolean(session?.owner);
+  const visibleAdminSections = ADMIN_SECTIONS.filter(s => s.id !== 'activity' || isOwner);
+
   const renderAdminConsole = () => {
-    const current = ADMIN_SECTIONS.find(s => s.id === adminSection) || ADMIN_SECTIONS[0];
+    const sections = visibleAdminSections;
+    const current = sections.find(s => s.id === adminSection) || sections[0];
     const isSettingsSection = ['college', 'rooms', 'shifts', 'rules', 'pay'].includes(adminSection);
-    const groups = Array.from(new Set(ADMIN_SECTIONS.map(s => s.group)));
+    const groups = Array.from(new Set(sections.map(s => s.group)));
     return (
       <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-6">
         <div className="grid grid-cols-1 md:grid-cols-[220px_minmax(0,1fr)] gap-4 md:gap-6">
@@ -3858,7 +3860,7 @@ export default function DutyRoster() {
               {groups.map(g => (
                 <React.Fragment key={g}>
                   <div className="hidden md:block px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{g}</div>
-                  {ADMIN_SECTIONS.filter(s => s.group === g).map(s => (
+                  {sections.filter(s => s.group === g).map(s => (
                     <button
                       key={s.id}
                       type="button"
@@ -3914,7 +3916,13 @@ export default function DutyRoster() {
       : NAV_ITEMS;
     const displayName = session?.name || session?.email || '';
     const initials = (displayName.replace(/^(dr|prof|mr|mrs|ms)\.?\s+/i, '').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('') || '?').toUpperCase();
-    const go = (id: ViewMode) => (id === 'admin' ? openAdmin(adminSection) : setViewMode(id));
+    const go = (id: ViewMode) => {
+      setMobileNavOpen(false);
+      setUserMenuOpen(false);
+      if (id === 'admin') openAdmin(adminSection); else setViewMode(id);
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+    };
+    const current = items.find(it => it.id === viewMode);
     return (
       <header className="theme-header border-b sticky top-0 z-50 print:hidden">
         <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6">
@@ -3934,8 +3942,14 @@ export default function DutyRoster() {
                 </button>
               ))}
             </nav>
+            <button type="button" onClick={() => { setMobileNavOpen(v => !v); setUserMenuOpen(false); }}
+              aria-expanded={mobileNavOpen} aria-controls="mobile-nav"
+              className="md:hidden ml-1 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100">
+              {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
+              <span>{current?.label || 'Menu'}</span>
+            </button>
             <div className="ml-auto relative">
-              <button type="button" onClick={() => setUserMenuOpen(v => !v)} aria-haspopup="menu" aria-expanded={userMenuOpen}
+              <button type="button" onClick={() => { setUserMenuOpen(v => !v); setMobileNavOpen(false); }} aria-haspopup="menu" aria-expanded={userMenuOpen}
                 className="flex items-center gap-2 rounded-full pl-1 pr-2 py-1 hover:bg-slate-100 transition-colors">
                 <span className="avatar">{initials}</span>
                 <span className="hidden lg:block text-sm text-slate-700 max-w-[160px] truncate">{displayName.split(/[\s@]/)[0] || '…'}</span>
@@ -3978,14 +3992,17 @@ export default function DutyRoster() {
               )}
             </div>
           </div>
-          <nav className="md:hidden flex gap-1 overflow-x-auto pb-2 -mx-1 px-1" aria-label="Main">
-            {items.map(it => (
-              <button key={it.id} type="button" onClick={() => go(it.id)} aria-current={viewMode === it.id ? 'page' : undefined}
-                className={`nav-item shrink-0 ${viewMode === it.id ? 'is-active' : ''}`}>
-                {it.icon}{it.label}
-              </button>
-            ))}
-          </nav>
+          <div id="mobile-nav" className={`mobile-nav md:hidden ${mobileNavOpen ? 'is-open' : ''}`} aria-hidden={!mobileNavOpen}>
+            <nav className="grid gap-1 pb-3 pt-1" aria-label="Main">
+              {items.map(it => (
+                <button key={it.id} type="button" tabIndex={mobileNavOpen ? 0 : -1} onClick={() => go(it.id)} aria-current={viewMode === it.id ? 'page' : undefined}
+                  className={`nav-item w-full justify-start py-2.5 text-[15px] ${viewMode === it.id ? 'is-active' : ''}`}>
+                  {it.icon}{it.label}
+                  {viewMode === it.id && <Check size={16} className="ml-auto" />}
+                </button>
+              ))}
+            </nav>
+          </div>
         </div>
       </header>
     );
@@ -5044,41 +5061,211 @@ export default function DutyRoster() {
       <div className="min-h-screen theme-root" data-theme={resolvedTheme}>
         {renderHeader()}
 
-          <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-8 space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-            <div className="theme-card rounded-xl p-5">
-              <div className="text-sm text-slate-600">Saved Duty Dates</div>
-              <div className="text-3xl font-bold text-slate-900 mt-1">{savedAssignments.length}</div>
-            </div>
-            <div className="theme-card rounded-xl p-5">
-              <div className="text-sm text-slate-600">Total Duty Entries</div>
-              <div className="text-3xl font-bold text-slate-900 mt-1">{totalFilledDuties}</div>
-            </div>
-            <div className="theme-card rounded-xl p-5">
-              <div className="text-sm text-slate-600">Faculty Assigned</div>
-              <div className="text-3xl font-bold text-slate-900 mt-1">{assignedFacultyNames.size}</div>
-            </div>
-            <div className="theme-card rounded-xl p-5">
-              <div className="text-sm text-slate-600">Duty Fairness Score</div>
-              <div className="text-3xl font-bold text-slate-900 mt-1">
-                {isFairnessReliable ? `${dutyFairnessScore}%` : '--'}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                {isFairnessReliable
-                  ? 'Higher means better distribution'
-                  : `Need at least ${MIN_DUTIES_FOR_FAIRNESS} duty entries (now ${totalFilledDuties})`}
-              </div>
-            </div>
-          </div>
+          <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-6 space-y-6">
+          {(() => {
+            const today = todayISO();
+            const firstName = (session?.name || '').replace(/^(dr|prof|mr|mrs|ms)\.?\s+/i, '').split(/\s+/)[0] || '';
+            const hour = new Date().getHours();
+            const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+            const upcomingSaved = [...savedAssignments].filter(a => a.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+            const draftDates = (typeof window !== 'undefined' ? Object.keys(localStorage) : [])
+              .filter(k => k.startsWith(DRAFT_KEY_PREFIX)).map(k => k.slice(DRAFT_KEY_PREFIX.length))
+              .filter(d => d >= today && !savedAssignments.some(a => a.date === d)).sort();
+            const next = upcomingSaved[0];
+            const daysTo = (d: string) => Math.round((new Date(`${d}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86400000);
+            const nextSlots = next ? countAssignmentSlots(next) : null;
+            const monthKey = today.slice(0, 7);
+            const thisMonth = savedAssignments.filter(a => a.date.slice(0, 7) === monthKey).length;
+            const counts = activeFaculty.map(f => f.dutyCount || 0).sort((a, b) => a - b);
+            const median = counts.length ? counts[Math.floor(counts.length / 2)] : 0;
+            const minC = counts[0] ?? 0;
+            const maxC = counts[counts.length - 1] ?? 0;
+            const neverAssigned = activeFaculty.filter(f => !(f.dutyCount || 0)).length;
+            const avgPerDay = savedAssignments.length ? Math.round(totalFilledDuties / savedAssignments.length) : 0;
 
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-            <div className="xl:col-span-2 space-y-6">
+            // Duties per exam day (latest 20)
+            const series = dateDutySeries.slice(-20);
+            const sMax = Math.max(1, ...series.map(x => x.count));
+            // Spread: teachers by number of duties
+            const hist = new Map<number, number>();
+            counts.forEach(c => hist.set(c, (hist.get(c) || 0) + 1));
+            const histKeys = counts.length ? Array.from({ length: maxC - minC + 1 }, (_, i) => minC + i) : [];
+            const hMax = Math.max(1, ...Array.from(hist.values()));
+            // By type and by department
+            const avgBy = (keyOf: (f: Faculty) => string) => {
+              const m = new Map<string, { n: number; sum: number }>();
+              activeFaculty.forEach(f => { const k = keyOf(f); const v = m.get(k) || { n: 0, sum: 0 }; v.n += 1; v.sum += f.dutyCount || 0; m.set(k, v); });
+              return Array.from(m.entries()).map(([k, v]) => ({ k, n: v.n, avg: v.n ? v.sum / v.n : 0 }));
+            };
+            const typeOrder = [...FACULTY_TYPES, 'Other'] as string[];
+            const byType = avgBy(facultyTypeOf).sort((a, b) => typeOrder.indexOf(a.k) - typeOrder.indexOf(b.k));
+            const byDept = avgBy(f => f.department || '—').sort((a, b) => b.avg - a.avg);
+            const avgMax = Math.max(1, ...byType.map(x => x.avg), ...byDept.map(x => x.avg));
+            const most = [...activeFaculty].sort((a, b) => (b.dutyCount || 0) - (a.dutyCount || 0) || a.name.localeCompare(b.name)).slice(0, 5);
+            const fewest = [...activeFaculty].sort((a, b) => (a.dutyCount || 0) - (b.dutyCount || 0) || a.name.localeCompare(b.name)).slice(0, 5);
+            const fmtLong = (d: string) => formatISODateLocal(d, 'en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+            const fairnessTone = !isFairnessReliable ? 'tone-slate' : dutyFairnessScore >= 85 ? 'tone-emerald' : dutyFairnessScore >= 70 ? 'tone-amber' : 'tone-rose';
+            const bar = (pct: number, cls = 'bg-accent') => (
+              <div className="h-2 rounded-full overflow-hidden meter-track"><div className={`h-full rounded-full ${cls}`} style={{ width: `${Math.max(3, Math.min(100, pct))}%` }} /></div>
+            );
+
+            return (
+              <>
+                {/* Hero: next exam */}
+                <section className="hero-card rounded-2xl p-5 sm:p-6">
+                  <div className="flex flex-col lg:flex-row lg:items-center gap-5">
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm hero-muted">{greeting}{firstName ? `, ${firstName}` : ''}</div>
+                      {next ? (
+                        <>
+                          <h1 className="text-xl sm:text-2xl font-semibold mt-1">Next exam: {fmtLong(next.date)}</h1>
+                          <div className="flex flex-wrap items-center gap-2 mt-2 text-sm">
+                            <span className="hero-pill">{daysTo(next.date) === 0 ? 'Today' : daysTo(next.date) === 1 ? 'Tomorrow' : `In ${daysTo(next.date)} days`}</span>
+                            <span className="hero-pill">{next.shiftMode === 'both' ? 'Both shifts' : next.shiftMode === 'forenoon' ? settings.shifts.shift1.name : settings.shifts.shift2.name}</span>
+                            {nextSlots && <span className="hero-pill">{nextSlots.filled}/{nextSlots.total} places filled</span>}
+                            {upcomingSaved.length > 1 && <span className="hero-pill">+{upcomingSaved.length - 1} more saved</span>}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <h1 className="text-xl sm:text-2xl font-semibold mt-1">No upcoming exam saved yet</h1>
+                          <p className="text-sm hero-muted mt-1">{draftDates.length ? `Drafts waiting for ${draftDates.slice(0, 3).map(d => formatISODateLocal(d, 'en-GB', { day: 'numeric', month: 'short' })).join(', ')}${draftDates.length > 3 ? '…' : ''}.` : 'Import the office room plan to start the next chart.'}</p>
+                        </>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {next && <button type="button" onClick={() => openSavedDate(next.date)} className="hero-btn-primary"><ClipboardList size={16} />Open roster</button>}
+                      {!next && draftDates[0] && <button type="button" onClick={() => openSavedDate(draftDates[0])} className="hero-btn-primary"><ClipboardList size={16} />Continue draft</button>}
+                      {isAdminMode && <button type="button" onClick={() => { setViewMode('roster'); setImportOpen(true); }} className="hero-btn"><Upload size={16} />Import room plan</button>}
+                      {!isAdminMode && <button type="button" onClick={() => setViewMode('roster')} className="hero-btn"><ClipboardList size={16} />Duty roster</button>}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Key figures */}
+                <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+                  {[
+                    { icon: <CalendarDays size={18} />, k: 'Exam days saved', v: savedAssignments.length, s: thisMonth ? `${thisMonth} this month` : 'none this month' },
+                    { icon: <ClipboardList size={18} />, k: 'Duties given', v: totalFilledDuties, s: `about ${avgPerDay} per exam day` },
+                    { icon: <Users size={18} />, k: 'Teachers in the pool', v: activeFaculty.length, s: neverAssigned ? `${neverAssigned} with no duty yet` : 'everyone has had duty' },
+                    { icon: <Gauge size={18} />, k: 'Fairness', v: isFairnessReliable ? `${dutyFairnessScore}%` : '—', s: counts.length ? `range ${minC}–${maxC} · median ${median}` : 'no data yet', tone: fairnessTone }
+                  ].map(c => (
+                    <div key={c.k} className="theme-card rounded-xl p-4 sm:p-5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs sm:text-sm text-slate-500">{c.k}</span>
+                        <span className="kpi-icon">{c.icon}</span>
+                      </div>
+                      <div className="text-2xl sm:text-3xl font-semibold text-slate-900 mt-2 tabular-nums">{c.v}</div>
+                      <div className="text-xs text-slate-500 mt-1">{'tone' in c && c.tone ? <span className={`tone-badge ${c.tone} mr-1`}>{dutyFairnessScore >= 85 ? 'Even' : dutyFairnessScore >= 70 ? 'Fair' : 'Uneven'}</span> : null}{c.s}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Charts */}
+                <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 sm:gap-6">
+                  <section className="theme-card rounded-xl p-4 sm:p-6 lg:col-span-3">
+                    <div className="flex items-start justify-between gap-2 mb-4">
+                      <div>
+                        <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2"><BarChart3 size={17} />Duties per exam day</h2>
+                        <p className="text-xs text-slate-500 mt-0.5">Latest {series.length} saved dates · tap a bar to open it</p>
+                      </div>
+                    </div>
+                    {series.length === 0 ? <p className="text-sm text-slate-500">No saved rosters yet.</p> : (
+                      <div className="chart-bars" style={{ gridTemplateColumns: `repeat(${series.length}, minmax(0, 1fr))` }}>
+                        {series.map((x, i) => (
+                          <button key={x.date} type="button" onClick={() => openSavedDate(x.date)} className="chart-col group" title={`${formatISODateLocal(x.date, 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}: ${x.count} duties`}>
+                            <span className="chart-val">{x.count}</span>
+                            <span className="chart-bar" style={{ height: `${Math.max(4, (x.count / sMax) * 100)}%` }} />
+                            <span className={`chart-label ${series.length > 12 && i % 2 ? 'chart-label-alt' : ''}`}>
+                              <span className="font-semibold">{x.date.slice(8, 10)}</span>
+                              <span>{formatISODateLocal(x.date, 'en-GB', { month: 'short' })}</span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="theme-card rounded-xl p-4 sm:p-6 lg:col-span-2">
+                    <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2"><Sparkles size={17} />How evenly duties are spread</h2>
+                    <p className="text-xs text-slate-500 mt-0.5 mb-4">Number of teachers by duties done (excludes exempt)</p>
+                    {histKeys.length === 0 ? <p className="text-sm text-slate-500">No data yet.</p> : (
+                      <>
+                        <div className="chart-bars chart-bars-sm" style={{ gridTemplateColumns: `repeat(${histKeys.length}, minmax(0, 1fr))` }}>
+                          {histKeys.map(k => (
+                            <div key={`h-${k}`} className="chart-col" title={`${hist.get(k) || 0} teacher(s) with ${k} duties`}>
+                              <span className="chart-val">{hist.get(k) || ''}</span>
+                              <span className={`chart-bar ${k === median ? 'is-highlight' : ''}`} style={{ height: `${hist.get(k) ? Math.max(6, ((hist.get(k) || 0) / hMax) * 100) : 0}%` }} />
+                              <span className="chart-label">{k}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <p className="text-xs text-slate-500 mt-3">Median {median} duties. {maxC - minC <= 3 ? 'Load is well balanced.' : `A gap of ${maxC - minC} between busiest and least busy — Smart Fill gives the next duties to those with fewer.`}</p>
+                      </>
+                    )}
+                  </section>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+                  <section className="theme-card rounded-xl p-4 sm:p-6">
+                    <h2 className="text-base font-semibold text-slate-900 mb-4">Average duties by type</h2>
+                    <div className="space-y-3">
+                      {byType.map(t => (
+                        <div key={t.k}>
+                          <div className="flex justify-between text-sm mb-1"><span className="text-slate-700">{t.k} <span className="text-xs text-slate-400">({t.n})</span></span><span className="font-semibold text-slate-900 tabular-nums">{t.avg.toFixed(1)}</span></div>
+                          {bar((t.avg / avgMax) * 100)}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                  <section className="theme-card rounded-xl p-4 sm:p-6">
+                    <h2 className="text-base font-semibold text-slate-900 mb-4">Average duties by department</h2>
+                    <div className="space-y-3 max-h-[280px] overflow-y-auto pr-1">
+                      {byDept.map(t => (
+                        <div key={t.k}>
+                          <div className="flex justify-between text-sm mb-1"><span className="text-slate-700 truncate pr-2">{t.k} <span className="text-xs text-slate-400">({t.n})</span></span><span className="font-semibold text-slate-900 tabular-nums">{t.avg.toFixed(1)}</span></div>
+                          {bar((t.avg / avgMax) * 100, 'bg-accent-2')}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                  <section className="theme-card rounded-xl p-4 sm:p-6">
+                    <h2 className="text-base font-semibold text-slate-900 mb-3 flex items-center gap-2"><Trophy size={17} />Busiest &amp; next in line</h2>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Most duties</div>
+                    <ul className="mb-3">
+                      {most.map((f, i) => (
+                        <li key={`most-${f.id}`} className="flex items-center gap-2 py-1 text-sm">
+                          <span className="rank">{i + 1}</span>
+                          <span className="flex-1 truncate text-slate-800">{f.name}</span>
+                          <span className="tabular-nums font-semibold text-slate-900">{f.dutyCount || 0}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Fewest — first for the next duty</div>
+                    <ul>
+                      {fewest.map(f => (
+                        <li key={`few-${f.id}`} className="flex items-center gap-2 py-1 text-sm">
+                          <span className="rank rank-soft">·</span>
+                          <span className="flex-1 truncate text-slate-800">{f.name}</span>
+                          <span className="tabular-nums font-semibold text-slate-900">{f.dutyCount || 0}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                </div>
+              </>
+            );
+          })()}
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+            <div className="contents">
+
               <div className="theme-card rounded-xl p-6">
                 <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-lg font-bold text-slate-900">Saved Dates</h2>
-                  <span className="text-xs text-slate-500">Click a date to load in Duty Roster</span>
+                  <h2 className="text-base font-semibold text-slate-900">Saved exam dates</h2>
+                  <span className="text-xs text-slate-500">Tap a date to open it</span>
                 </div>
-                <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-[640px] overflow-y-auto pr-1">
                   {savedAssignments.length === 0 ? (
                     <div className="theme-panel rounded-lg p-4 text-sm text-slate-600">
                       No saved duty roster yet.
@@ -5091,7 +5278,7 @@ export default function DutyRoster() {
                         <div
                           key={item.id}
                           onClick={() => openSavedDate(item.date)}
-                          className="saved-date-item w-full text-left theme-panel rounded-lg p-4 border border-slate-200 transition-colors cursor-pointer"
+                          className="saved-date-item w-full text-left theme-panel rounded-lg px-4 py-3 border border-slate-200 transition-colors cursor-pointer"
                         >
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                           <div>
@@ -5112,7 +5299,7 @@ export default function DutyRoster() {
                                   e.stopPropagation();
                                   shareSavedDateFromDashboard(item.date);
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 text-xs font-semibold hover:bg-violet-100 transition-colors"
+                                className="btn-secondary !px-2.5 !py-1 !text-xs"
                                 title="Open preview and share this date"
                               >
                                 <Share2 size={13} />
@@ -5124,7 +5311,7 @@ export default function DutyRoster() {
                                     e.stopPropagation();
                                     resetSavedDate(item.date);
                                   }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-xs font-semibold hover:bg-red-100 transition-colors"
+                                  className="btn-danger-outline !px-2.5 !py-1 !text-xs"
                                   title="Delete this saved date"
                                 >
                                   <Trash2 size={13} />
@@ -5133,8 +5320,8 @@ export default function DutyRoster() {
                               )}
                             </div>
                           </div>
-                          <div className="mt-3 h-2 rounded-full bg-slate-200 overflow-hidden">
-                            <div className="h-full bg-blue-600" style={{ width: `${completion}%` }} />
+                          <div className="mt-2.5 h-1.5 rounded-full overflow-hidden meter-track">
+                            <div className={`h-full rounded-full ${completion >= 100 ? 'bg-accent-2' : 'bg-accent'}`} style={{ width: `${completion}%` }} />
                           </div>
                         </div>
                       );
@@ -5146,7 +5333,7 @@ export default function DutyRoster() {
               <div className="theme-card rounded-xl p-6">
                 <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 mb-4">
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">Reports &amp; exports</h2>
+                    <h2 className="text-base font-semibold text-slate-900">Reports &amp; exports</h2>
                     <p className="text-xs text-slate-500 mt-1">
                       Download rosters and duty-hour reports.{isFullAdmin ? ' Backups, restore and reset are in Admin → Data & backups.' : ''}
                     </p>
@@ -5390,61 +5577,6 @@ export default function DutyRoster() {
               </div>
             </div>
 
-            <div className="space-y-6">
-              <div className="theme-card rounded-xl p-6">
-                <h2 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-                  <TrendingUp size={18} />
-                  Duty Count Preview
-                </h2>
-                <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
-                  {facultyByLoad.length === 0 ? (
-                    <div className="text-sm text-slate-600">No duty data yet.</div>
-                  ) : (
-                    facultyByLoad.map(faculty => {
-                      const count = faculty.dutyCount || 0;
-                      const width = Math.max(6, Math.round((count / maxDutyCount) * 100));
-                      return (
-                        <div key={faculty.id}>
-                          <div className="flex justify-between text-xs mb-1">
-                            <span className="text-slate-700 truncate pr-2">{faculty.name}</span>
-                            <span className="text-slate-500">{count}</span>
-                          </div>
-                          <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
-                            <div className="h-full bg-emerald-500" style={{ width: `${width}%` }} />
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-
-              <div className="theme-card rounded-xl p-6">
-                <h2 className="text-lg font-bold text-slate-900 mb-1">Date vs Duty Entries</h2>
-                <p className="text-xs text-slate-500 mb-4">Latest {trendWindow} exam dates by assignment volume</p>
-                <div className="space-y-2">
-                  {dateDutyTrend.length === 0 ? (
-                    <div className="text-sm text-slate-600">No duty data yet.</div>
-                  ) : (
-                    dateDutyTrend.map(item => {
-                      const width = item.count === 0
-                        ? 0
-                        : Math.max(8, Math.round((item.count / maxDateDutyCount) * 100));
-                      return (
-                        <div key={item.date} className="grid grid-cols-[60px_1fr_36px] items-center gap-2">
-                          <span className="text-xs text-slate-600">{item.label}</span>
-                          <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
-                            <div className="h-full bg-cyan-500" style={{ width: `${width}%` }} />
-                          </div>
-                          <span className="text-xs text-slate-600 text-right">{item.count}</span>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-
-            </div>
           </div>
         </div>
 
