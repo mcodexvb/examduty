@@ -1013,3 +1013,19 @@ html {
   .theme-root .theme-card .theme-panel { box-shadow: none; }
   .theme-root input, .theme-root select { font-size: 16px; } /* stops iOS zooming into fields */
 }
+
+/* Share sheet */
+.share-tile {
+  display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; text-align: left;
+  padding: 1rem; border-radius: 1rem; color: #fff; transition: transform .12s, opacity .15s, filter .15s;
+}
+.share-tile:active { transform: scale(.98); }
+.share-tile:disabled { opacity: .45; cursor: wait; }
+.share-pdf { background: linear-gradient(135deg, #e11d48, #f97316); box-shadow: 0 8px 20px rgba(225, 29, 72, .25); }
+.share-img { background: linear-gradient(135deg, #16a34a, #14b8a6); box-shadow: 0 8px 20px rgba(22, 163, 74, .25); }
+.share-small {
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
+  padding: .55rem .5rem; border-radius: .7rem; border: 1px solid #d6dbe6; font-size: .85rem; font-weight: 500; color: #263043;
+}
+.share-small:hover:not(:disabled) { background: #f3f4fb; }
+.share-small:disabled { opacity: .45; }

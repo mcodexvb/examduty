@@ -1,32 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Exam Duty Roster">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <title>Duty Roster</title>
   <defs>
-    <linearGradient id="edr-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#4F46E5"/>
-      <stop offset="0.55" stop-color="#7C3AED"/>
-      <stop offset="1" stop-color="#DB2777"/>
+    <linearGradient id="dr-bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E1B4B"/>
+      <stop offset="0.5" stop-color="#3730A3"/>
+      <stop offset="1" stop-color="#7C3AED"/>
     </linearGradient>
-    <linearGradient id="edr-seat" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#14B8A6"/>
-      <stop offset="1" stop-color="#0EA5E9"/>
+    <radialGradient id="dr-glow" cx="100" cy="18" r="70" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#EC4899" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#EC4899" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dr-d" x1="31" y1="35" x2="97" y2="99" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E0E7FF"/>
+    </linearGradient>
+    <linearGradient id="dr-accent" x1="40" y1="20" x2="84" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5EEAD4"/>
+      <stop offset="1" stop-color="#22D3EE"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#edr-bg)"/>
-  <path d="M2 30 C 20 22, 40 40, 62 26 L62 46 C62 54.8 54.8 62 46 62 L18 62 C9.2 62 2 54.8 2 46 Z" fill="#fff" opacity="0.07"/>
-  <!-- chart sheet -->
-  <rect x="14" y="13" width="36" height="40" rx="7" fill="#fff"/>
-  <rect x="25" y="9.5" width="14" height="7" rx="3.5" fill="#FDE68A" stroke="#fff" stroke-width="2"/>
-  <!-- seat grid -->
-  <g fill="#E0E7FF">
-    <rect x="19" y="22" width="7.5" height="7.5" rx="2"/>
-    <rect x="28.25" y="22" width="7.5" height="7.5" rx="2"/>
-    <rect x="37.5" y="22" width="7.5" height="7.5" rx="2"/>
-    <rect x="19" y="31.5" width="7.5" height="7.5" rx="2"/>
-    <rect x="28.25" y="31.5" width="7.5" height="7.5" rx="2"/>
-    <rect x="19" y="41" width="7.5" height="7.5" rx="2"/>
-    <rect x="28.25" y="41" width="7.5" height="7.5" rx="2"/>
-    <rect x="37.5" y="41" width="7.5" height="7.5" rx="2"/>
+  <rect width="128" height="128" rx="30" fill="url(#dr-bg)"/>
+  <rect width="128" height="128" rx="30" fill="url(#dr-glow)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="url(#dr-d)" stroke-width="13" d="M31 68V35H65a32.5 32.5 0 0 1 0 64H31"/>
+    <path stroke="url(#dr-accent)" stroke-width="10" d="M44 23v13m22-13v13M49 65l10 10 21-23"/>
   </g>
-  <!-- assigned seat with tick -->
-  <rect x="36" y="30" width="10.5" height="10.5" rx="3" fill="url(#edr-seat)"/>
-  <path d="M38.6 35.4 L40.6 37.4 L44 33.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="31" cy="84" r="5.5" fill="url(#dr-accent)"/>
 </svg>

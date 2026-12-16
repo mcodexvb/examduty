@@ -907,6 +907,10 @@ export default function DutyRoster() {
   const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [shareSheetOpen, setShareSheetOpen] = useState(false);
+  const [sharePrepared, setSharePrepared] = useState<{ pdf?: Blob; png?: Blob; failed?: boolean }>({});
+  const [shareNote, setShareNote] = useState('');
+  const [shareReturnTo, setShareReturnTo] = useState<ViewMode | null>(null);
   const [memberRoleFilter, setMemberRoleFilter] = useState<'all' | Role>('all');
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [newMember, setNewMember] = useState<{ name: string; email: string; role: Role }>({ name: '', email: '', role: 'committee' });
@@ -4876,6 +4880,24 @@ export default function DutyRoster() {
     URL.revokeObjectURL(url);
   };
 
+  // Prepare the PDF and image as soon as the share sheet is open in the preview
+  // (again if the chart changes), so tapping Share can hand the file over at once.
+  useEffect(() => {
+    if (!isPrintMode || !shareSheetOpen) return;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const pdf = await getPdfBlob();
+        const png = await getPreviewImageBlob();
+        if (!cancelled) setSharePrepared({ pdf: pdf || undefined, png: png || undefined, failed: !pdf && !png });
+      } catch {
+        if (!cancelled) setSharePrepared({ failed: true });
+      }
+    }, 350);
+    return () => { cancelled = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPrintMode, shareSheetOpen, selectedDate, rooms1, rooms2, super1, super2]);
+
   const shareMessage = `${settings.college.shortName} Duty Roster - ${formatISODateLocal(selectedDate, 'en-GB', {
     day: '2-digit',
     month: 'short',
@@ -4940,22 +4962,54 @@ export default function DutyRoster() {
   };
 
 
-  const shareSavedDateFromDashboard = async (date: string) => {
-    const text = buildShareMessageForDate(date);
-    if (navigator.share) {
+  // Share from the dashboard: open that date's chart and the share sheet; the PDF and
+  // image are prepared in the background so the share itself happens on the user's tap.
+  const shareSavedDateFromDashboard = (date: string) => {
+    setShareReturnTo(viewMode);
+    openSavedDate(date);
+    setSharePrepared({});
+    setShareSheetOpen(true);
+    setIsPrintMode(true);
+  };
+
+  const openShareSheet = () => {
+    setSharePrepared({});
+    setShareSheetOpen(true);
+  };
+
+  const shareFileName = (ext: string) => `${settings.college.shortName || 'Exam'} duty chart ${selectedDate}.${ext}`.replace(/[^A-Za-z0-9 ._-]/g, '');
+
+  const shareOrDownload = async (blob: Blob | undefined, kind: 'pdf' | 'png', mode: 'share' | 'download') => {
+    if (!blob) return;
+    const name = shareFileName(kind);
+    const file = new File([blob], name, { type: kind === 'pdf' ? 'application/pdf' : 'image/png' });
+    reportActivity('print', { date: selectedDate, kind: `${mode === 'share' ? 'shared' : 'downloaded'} ${kind === 'pdf' ? 'PDF' : 'image'}` });
+    if (mode === 'share' && navigator.share && (navigator as any).canShare?.({ files: [file] })) {
       try {
-        await navigator.share({ title: `Duty Roster - ${date}`, text });
+        await navigator.share({ files: [file], title: shareMessage, text: buildShareMessageForDate(selectedDate) });
         return;
-      } catch {
-        // ignore cancellation and continue fallback
+      } catch (e: any) {
+        if (e?.name === 'AbortError') return; // user closed the share sheet
       }
     }
-    try {
-      await navigator.clipboard.writeText(text);
-      alert('Share text copied to clipboard.');
-    } catch {
-      alert('Share is not supported on this browser.');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    if (mode === 'share') setShareNote('This browser cannot share files, so the file was downloaded instead — attach it from your Downloads.');
+  };
+
+  const shareTextOnly = async () => {
+    const text = buildShareMessageForDate(selectedDate);
+    reportActivity('print', { date: selectedDate, kind: 'shared text' });
+    if (navigator.share) {
+      try { await navigator.share({ title: shareMessage, text }); return; } catch (e: any) { if (e?.name === 'AbortError') return; }
     }
+    try { await navigator.clipboard.writeText(text); setShareNote('Text copied — paste it into WhatsApp or email.'); } catch { setShareNote('Sharing is not supported in this browser.'); }
   };
 
   const downloadBackup = () => {
@@ -5169,7 +5223,7 @@ export default function DutyRoster() {
       <div className="min-h-screen bg-white p-3 sm:p-6 md:p-8">
         <div className="print:hidden mb-6 flex flex-wrap gap-3 items-center">
           <button 
-            onClick={() => setIsPrintMode(false)} 
+            onClick={() => { setIsPrintMode(false); setShareSheetOpen(false); setShareNote(''); if (shareReturnTo) { setViewMode(shareReturnTo); setShareReturnTo(null); } }} 
             className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-medium transition-colors"
           >
             <X size={18} /> Close Preview
@@ -5193,7 +5247,7 @@ export default function DutyRoster() {
             <Printer size={18} /> Download Word
           </button>
           <button
-            onClick={handleNativeShare}
+            onClick={openShareSheet}
             className="flex items-center gap-2 px-4 py-2 bg-violet-600 text-white rounded-lg font-medium hover:bg-violet-700 transition-colors"
           >
             <Share2 size={16} /> Share
@@ -5205,6 +5259,39 @@ export default function DutyRoster() {
             <Copy size={16} /> Copy Image
           </button>
         </div>
+
+        {shareSheetOpen && (
+          <div className="print:hidden fixed inset-0 z-[90] bg-slate-950/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4" onClick={() => setShareSheetOpen(false)}>
+            <div className="share-sheet w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6" onClick={e => e.stopPropagation()}>
+              <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">Share duty chart</h3>
+                  <p className="text-sm text-slate-500">{formatISODateLocal(selectedDate, 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+                </div>
+                <button type="button" onClick={() => setShareSheetOpen(false)} className="p-2 -m-1 rounded-lg text-slate-500 hover:bg-slate-100" aria-label="Close"><X size={18} /></button>
+              </div>
+              <div className="grid grid-cols-2 gap-3 mt-5">
+                <button type="button" disabled={!sharePrepared.pdf} onClick={() => void shareOrDownload(sharePrepared.pdf, 'pdf', 'share')} className="share-tile share-pdf">
+                  <FileDown size={22} /><span className="font-semibold">Share PDF</span><span className="text-xs opacity-80">Best for printing</span>
+                </button>
+                <button type="button" disabled={!sharePrepared.png} onClick={() => void shareOrDownload(sharePrepared.png, 'png', 'share')} className="share-tile share-img">
+                  <Share2 size={22} /><span className="font-semibold">Share image</span><span className="text-xs opacity-80">Best for WhatsApp</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2 mt-3">
+                <button type="button" disabled={!sharePrepared.pdf} onClick={() => void shareOrDownload(sharePrepared.pdf, 'pdf', 'download')} className="share-small"><Download size={15} />PDF</button>
+                <button type="button" disabled={!sharePrepared.png} onClick={() => void shareOrDownload(sharePrepared.png, 'png', 'download')} className="share-small"><Download size={15} />Image</button>
+                <button type="button" onClick={() => void shareTextOnly()} className="share-small"><Copy size={15} />Text</button>
+              </div>
+              <p className="text-xs text-slate-500 mt-4 min-h-[1rem]">
+                {sharePrepared.failed ? 'Could not prepare the files. Use Print or Download PDF above.'
+                  : !sharePrepared.pdf ? 'Preparing PDF and image…'
+                  : shareNote || 'On a phone, Share opens WhatsApp, Gmail and other apps with the file attached.'}
+              </p>
+            </div>
+          </div>
+        )}
 
         <div
           ref={printRef}
