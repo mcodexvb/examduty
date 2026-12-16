@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Cloudflare Pages project name → https://<name>.pages.dev
+  "name": "examduty",
+  "compatibility_date": "2026-12-10",
+  // Static pages built by `npm run build` (next build → out/).
+  // The API is the Pages Function in functions/api/[[route]].ts.
+  "pages_build_output_dir": "./out",
+  // All shared data (duties, faculty, settings, users, Don't list). Tables are
+  // created automatically on first use. Each college creates its own database.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "examduty", "database_id": "0d9adb74-1f63-44ae-a094-6d89cdd9cf2e" }
+  ]
+}

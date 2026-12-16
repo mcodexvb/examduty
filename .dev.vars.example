@@ -1,0 +1,7 @@
+# Local testing only: copy to .dev.vars (never commit .dev.vars).
+# On Cloudflare, set these as Secrets instead (see SETUP.md).
+AUTH_SECRET=change-me-to-a-long-random-string
+BACKUP_ENCRYPTION_KEY=change-me-to-another-long-random-string
+GOOGLE_CLIENT_ID=
+ADMIN_EMAILS=you@gmail.com
+ADMIN_PASSWORD=

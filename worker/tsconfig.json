@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": [
+      "ES2022"
+    ],
+    "types": [
+      "@cloudflare/workers-types"
+    ],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true
+  },
+  "include": [
+    "./**/*.ts",
+    "../lib/roles.ts",
+    "../lib/settings.ts",
+    "../lib/rooms.ts",
+    "../lib/duty-stats.ts",
+    "../lib/avoid-pairs.ts",
+    "../lib/types.ts",
+    "../functions/**/*.ts"
+  ]
+}
