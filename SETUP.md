@@ -90,8 +90,9 @@ Also set `"name"` at the top of `wrangler.jsonc` to your Pages project name (e.g
    birth year, date of joining and **Google email**. Special duty arrangements
    ("never on duty", "only in rooms of 4+ invigilators") are set on the teacher's page;
    the reason goes in a private note only Admins see.
-4. Give the exam office the **room plan template** (Duty Roster → Import room plan →
-   Excel template).
+4. Give the exam office the **room list template** (Duty Roster → Import rooms → Excel).
+   It has three columns: Room No., Number of Students, Invigilators Required (optional).
+   In the app you choose the date and shift, paste the columns, and Smart Fill places teachers.
 
 ## Roles
 

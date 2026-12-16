@@ -11,6 +11,7 @@
 //   medium – Morning-shift faculty are kept out of Shift 2
 //   medium – senior teachers are kept on the ground / first floor (see floorPenalty)
 //   main   – fairness: people with fewer past duties go first
+//   medium – rest: people on duty on the previous exam day go after those who were not
 //   mild   – people who have often shared a room before are slightly preferred
 //   random – a little shuffling among people with similar load (more on Reshuffle)
 
@@ -30,6 +31,7 @@ export interface SmartFillInput {
   pastLoad: Map<string, number>;          // name -> duties on other dates
   pastSupervisorLoad: Map<string, number>; // name -> supervisor duties on other dates
   affinity: Map<string, number>;          // pairKey(a,b) -> times in same room before
+  previousDay?: Set<string>;              // names on duty on the previous exam day
   isAvoidPair: (a: string, b: string) => boolean;
   /** Floor of a room (0 = ground), if known. */
   floorOf?: (roomNo: string) => number | undefined;
@@ -47,6 +49,7 @@ export interface SmartFillReport {
   roomsWithoutFemale: { shift: 1 | 2; roomNo: string }[];
   morningInShift2: string[];
   seniorsUpstairs: { name: string; age: number; roomNo: string; floor: number }[];
+  backToBack: string[];                   // also on duty on the previous exam day (no one else was free)
 }
 
 export interface SmartFillResult {
@@ -128,7 +131,13 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
   const byName = new Map(input.candidates.map(f => [f.name, f]));
   const report: SmartFillReport = {
     filled: 0, unfilled: 0, supervisorsFilled: 0,
-    emergencyPairs: [], roomsWithoutFemale: [], morningInShift2: [], seniorsUpstairs: []
+    emergencyPairs: [], roomsWithoutFemale: [], morningInShift2: [], seniorsUpstairs: [], backToBack: []
+  };
+  // Worth about one and a half duties: the rested go first unless the load gap is bigger.
+  const REST_PENALTY = 15;
+  const restPenalty = (name: string) => (input.previousDay?.has(name) ? REST_PENALTY : 0);
+  const noteBackToBack = (name: string) => {
+    if (input.previousDay?.has(name) && !report.backToBack.includes(name)) report.backToBack.push(name);
   };
 
   const active: (1 | 2)[] = [];
@@ -174,12 +183,13 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
     from.forEach(f => {
       // Total load first (fairness), then spread supervisor turns among the experienced.
       const score = load(f.name) * 10 + (input.pastSupervisorLoad.get(f.name) || 0) * 4
-        + (rules.morningOutOfShift2 && s === 2 && f.facultyShift === 'Morning' ? 40 : 0) + rand() * jitterSpan;
+        + (rules.morningOutOfShift2 && s === 2 && f.facultyShift === 'Morning' ? 40 : 0) + restPenalty(f.name) + rand() * jitterSpan;
       if (score < bestScore) { bestScore = score; best = f; }
     });
     if (best) {
       supers[s] = (best as Faculty).name;
       markUsed(s, (best as Faculty).name);
+      noteBackToBack((best as Faculty).name);
       report.supervisorsFilled += 1;
     }
   });
@@ -211,7 +221,7 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
           if (!isFree(s, f.name)) return;
           if (f.dutyRule === 'never') return;
           if (f.dutyRule === 'groupOnly' && room.slots.length < (f.minGroupSize || 4)) return;
-          let score = load(f.name) * 10 + rand() * jitterSpan;
+          let score = load(f.name) * 10 + restPenalty(f.name) + rand() * jitterSpan;
           if (occupants.some(o => input.isAvoidPair(o, f.name))) score += 100000;
           if (needFemale && f.gender !== 'Female') score += 1000;
           if (rules.morningOutOfShift2 && s === 2 && f.facultyShift === 'Morning') score += 40;
@@ -232,6 +242,7 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
         }
         slot.facultyName = chosen.name;
         markUsed(s, chosen.name);
+        noteBackToBack(chosen.name);
         report.filled += 1;
       });
       const names = room.slots.map(x => x.facultyName).filter((n): n is string => Boolean(n));

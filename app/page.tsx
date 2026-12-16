@@ -7,7 +7,7 @@ import { CollegeSettings, DEFAULT_SETTINGS, normalizeSettings } from '@/lib/sett
 import { getLocalSettings, saveLocalSettings } from '@/lib/settings-local';
 import { can, Role, ROLES, ROLE_LABELS, AppUser } from '@/lib/roles';
 import { runSmartFill, buildAffinity, SmartFillReport } from '@/lib/smart-fill';
-import { parseRoomPlan, suggestInvigilators, roomPlanTemplateCsv, PlannedRoom, ShiftPlan } from '@/lib/room-plan';
+import { parseRoomPlan, parseSimpleRooms, suggestInvigilators, simpleRoomsTemplateCsv, PlannedRoom, ShiftPlan } from '@/lib/room-plan';
 import { Faculty, Room, InvigilatorSlot, DragItem, DutyAssignment, ShiftData, AvoidPair } from '@/lib/types';
 import { saveDutyAssignment, getDutyAssignmentByDate, updateDutyCounts, initializeFacultyData, getAllFaculty, getDutyHistoryByFaculty, getAllDutyAssignments, getAllDutyHistory, resetDutyCountsForDate, resetAllDutyCounts, exportBackupData, importBackupData, deleteDutyAssignment, clearAllDutyAssignments, replaceFacultyData, updateFacultyRecord, syncFacultyMetadataFromSeed, isFacultyRetiredOn, getAvoidPairs, saveAvoidPairs, isAvoidPair } from '@/lib/db-utils';
 
@@ -1380,6 +1380,8 @@ export default function DutyRoster() {
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [importAutoFill, setImportAutoFill] = useState(true);
+  const [importShift, setImportShift] = useState<1 | 2>(1);
+  const [importMode, setImportMode] = useState<'replace' | 'add'>('replace');
   const [importMessage, setImportMessage] = useState('');
   const [dontPairA, setDontPairA] = useState('');
   const [dontPairB, setDontPairB] = useState('');
@@ -2434,6 +2436,17 @@ export default function DutyRoster() {
       pastLoad,
       pastSupervisorLoad,
       affinity: buildAffinity(allAssignments, selectedDate),
+      previousDay: (() => {
+        // Everyone on duty on the most recent saved exam day before this one.
+        const prev = allAssignments.filter(a => a.date < selectedDate).sort((a, b) => b.date.localeCompare(a.date))[0];
+        const names = new Set<string>();
+        if (prev) [prev.shift1, prev.shift2].forEach(sh => {
+          if (!sh) return;
+          if (sh.supervisor) names.add(sh.supervisor);
+          sh.rooms.forEach(r => r.slots.forEach(sl => { if (sl.facultyName) names.add(sl.facultyName); }));
+        });
+        return names;
+      })(),
       isAvoidPair: (a, b) => {
         const fa = facultyByName.get(a);
         const fb = facultyByName.get(b);
@@ -4016,6 +4029,34 @@ export default function DutyRoster() {
     [importText, settings.shifts.shift1.name, settings.shifts.shift2.name, selectedDate]
   );
 
+  const simpleParsed = useMemo(() => (importText.trim() ? parseSimpleRooms(importText) : null), [importText]);
+
+  /** Rooms for one shift of the date open now, from the simple 3-column list. */
+  const applySimpleImport = () => {
+    if (!simpleParsed || simpleParsed.errors.length || simpleParsed.rooms.length === 0) return;
+    if (!requireAdminMode('Importing a room plan')) return;
+    const plan: ShiftPlan = { date: selectedDate, shift: importShift, time: '', rooms: simpleParsed.rooms };
+    const existing = importShift === 1 ? rooms1 : rooms2;
+    const built = buildRoomsFromPlan(plan, existing);
+    const nextRooms = importMode === 'add'
+      ? [...existing.filter(r => (r.roomNo.trim() || r.slots.some(sl => sl.facultyName))
+          && !built.some(b => b.roomNo.toLowerCase() === r.roomNo.trim().toLowerCase())), ...built]
+      : built;
+    const r1 = importShift === 1 ? nextRooms : rooms1;
+    const r2 = importShift === 2 ? nextRooms : rooms2;
+    const has1 = shiftMode !== 'afternoon' && r1.some(r => r.roomNo.trim());
+    const has2 = shiftMode !== 'forenoon' && r2.some(r => r.roomNo.trim());
+    const mode: 'both' | 'forenoon' | 'afternoon' =
+      importShift === 1 ? (has2 ? 'both' : 'forenoon') : (has1 ? 'both' : 'afternoon');
+    setRooms1(r1);
+    setRooms2(r2);
+    setShiftMode(mode);
+    setImportMessage(`${built.length} room${built.length === 1 ? '' : 's'} set up for Shift ${importShift} (${importShift === 1 ? settings.shifts.shift1.name : settings.shifts.shift2.name}).`);
+    setImportOpen(false);
+    setImportText('');
+    if (importAutoFill) runSmart('fill', { rooms1: r1, rooms2: r2, shiftMode: mode });
+  };
+
   const invigilatorsFor = (r: PlannedRoom) => r.invigilators || suggestInvigilators(r.students, settings.rules.invigilation);
 
   const buildRoomsFromPlan = (plan: ShiftPlan, existing: Room[]): Room[] =>
@@ -4106,107 +4147,150 @@ export default function DutyRoster() {
   };
 
   const downloadRoomPlanTemplate = () => {
-    const blob = new Blob([roomPlanTemplateCsv()], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([simpleRoomsTemplateCsv()], { type: 'text/csv;charset=utf-8' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = 'room-plan-template.csv';
+    link.download = 'room-list-template.csv';
     link.click();
     URL.revokeObjectURL(link.href);
   };
 
   const renderRoomPlanImport = () => {
     if (!importOpen) return null;
-    const res = importParsed;
+    const simple = simpleParsed;
+    const fullFormat = Boolean(simple?.hasDateOrShift);
+    const res = fullFormat ? importParsed : null;
     const shiftName = (n: 1 | 2) => (n === 1 ? settings.shifts.shift1.name : settings.shifts.shift2.name);
+    const existingCount = (importShift === 1 ? rooms1 : rooms2).filter(r => r.roomNo.trim()).length;
+    const rule = settings.rules.invigilation;
+    const canImport = fullFormat
+      ? Boolean(res && res.errors.length === 0 && res.plans.length > 0)
+      : Boolean(simple && simple.errors.length === 0 && simple.rooms.length > 0);
+    const totals = simple ? {
+      rooms: simple.rooms.length,
+      students: simple.rooms.reduce((s, r) => s + r.students, 0),
+      inv: simple.rooms.reduce((s, r) => s + invigilatorsFor(r), 0)
+    } : null;
     return (
-      <div className="fixed inset-0 z-[80] bg-slate-950/70 backdrop-blur-sm flex items-stretch sm:items-center justify-center sm:p-4">
-        <div className="w-full sm:max-w-4xl theme-card sm:rounded-xl border border-slate-200 shadow-2xl flex flex-col max-h-screen sm:max-h-[92vh]">
+      <div className="fixed inset-0 z-[80] bg-slate-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+        <div className="w-full sm:max-w-3xl theme-card rounded-t-2xl sm:rounded-xl border border-slate-200 shadow-2xl flex flex-col max-h-[94vh] sm:max-h-[92vh]">
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2"><Upload size={18} />Import room plan</h3>
+            <div>
+              <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2"><Upload size={18} />Import rooms</h3>
+              <p className="text-xs text-slate-500 mt-0.5">{formatISODateLocal(selectedDate, 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+            </div>
             <button type="button" onClick={() => setImportOpen(false)} className="p-2 rounded-lg hover:bg-slate-100" aria-label="Close"><X size={18} /></button>
           </div>
           <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4 text-sm">
-            <p className="text-slate-700">
-              Ask the office for the seat allotment in this format, one row per room per shift:
-              <b> Date, Shift, Time, Room, Students, Invigilators, Details</b>. Invigilators may be left blank
-              (1 per {settings.rules.invigilation.studentsPerInvigilator} students, at least {settings.rules.invigilation.minInvigilators}).
-              Paste the cells from Excel or Google Sheets below, or choose a CSV file. Without a Date column, the date open now ({selectedDate}) is used.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <a href="/room-plan-template.xlsx" download="Exam room plan template.xlsx" className="px-3 py-2 rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50 font-medium flex items-center gap-1"><Download size={15} />Excel template</a>
-              <button type="button" onClick={downloadRoomPlanTemplate} className="px-3 py-2 rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50 font-medium flex items-center gap-1"><Download size={15} />CSV template</button>
-              <label className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium cursor-pointer flex items-center gap-1">
-                <FileUp size={15} />Choose CSV file
-                <input type="file" accept=".csv,.tsv,.txt,text/csv" className="hidden"
-                  onChange={async e => { const f = e.target.files?.[0]; if (f) setImportText(await f.text()); e.target.value = ''; }} />
-              </label>
-            </div>
-            <textarea
-              value={importText}
-              onChange={e => setImportText(e.target.value)}
-              placeholder={'Date\tShift\tTime\tRoom\tStudents\tInvigilators\tDetails\n18.12.2026\t1\t10 am - 12 noon\t2\t18\t\tHistory'}
-              className="w-full h-36 px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs"
-            />
-            {res && res.errors.length > 0 && (
-              <div className="text-rose-800 bg-rose-50 border border-rose-200 rounded-lg p-3 space-y-0.5">
-                <div className="font-semibold">Please fix before importing:</div>
-                {res.errors.map((e, i) => <div key={`err-${i}`}>{e}</div>)}
-              </div>
-            )}
-            {res && res.warnings.length > 0 && (
-              <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">{res.warnings.map((w, i) => <div key={`w-${i}`}>{w}</div>)}</div>
-            )}
-            {res && res.plans.map(p => {
-              const total = p.rooms.reduce((s, r) => s + r.students, 0);
-              const inv = p.rooms.reduce((s, r) => s + invigilatorsFor(r), 0);
-              return (
-                <div key={`${p.date}-${p.shift}`} className="border border-slate-200 rounded-lg overflow-hidden">
-                  <div className="theme-panel px-3 py-2 border-b border-slate-200 font-semibold text-slate-800 flex flex-wrap gap-x-3">
-                    <span>{formatISODateLocal(p.date, 'en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span>
-                    <span>Shift {p.shift} – {shiftName(p.shift)}</span>
-                    {p.time && <span className="font-normal text-slate-600">{p.time}{p.durationHours ? ` (${p.durationHours} h)` : ''}</span>}
-                    <span className="font-normal text-slate-600">{p.rooms.length} rooms · {total} students · {inv} invigilators</span>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs">
-                      <thead><tr className="text-left text-slate-500"><th className="px-3 py-1">Room</th><th className="px-3 py-1">Floor</th><th className="px-3 py-1">Students</th><th className="px-3 py-1">Invigilators</th><th className="px-3 py-1">Details</th></tr></thead>
-                      <tbody>
-                        {p.rooms.map(r => {
-                          const info = getRoomInfo(r.roomNo);
-                          const over = info && r.students > info.capacity;
-                          return (
-                            <tr key={r.roomNo} className="border-t border-slate-200">
-                              <td className="px-3 py-1 font-medium">{r.roomNo}{!info && <span className="ml-1 text-amber-700" title="Not in Settings → Rooms">(new)</span>}</td>
-                              <td className="px-3 py-1">{info?.floor !== undefined ? formatFloor(info.floor) : '—'}</td>
-                              <td className={`px-3 py-1 ${over ? 'text-amber-700 font-semibold' : ''}`}>{r.students}{over ? ` (usual max ${info!.capacity})` : ''}</td>
-                              <td className="px-3 py-1">{invigilatorsFor(r)}{r.invigilators ? '' : <span className="text-slate-400"> (rule)</span>}</td>
-                              <td className="px-3 py-1 text-slate-600">{r.details}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+            {!fullFormat && (
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="text-xs font-medium text-slate-600 mb-1.5">1. Which shift?</div>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-300 p-0.5">
+                    {([1, 2] as const).map(n => (
+                      <button key={n} type="button" onClick={() => setImportShift(n)} className={`seg !py-2 !text-sm ${importShift === n ? 'is-active' : ''}`}>
+                        Shift {n} · {shiftName(n)}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              );
-            })}
+                <div>
+                  <div className="text-xs font-medium text-slate-600 mb-1.5">Rooms already in this shift: {existingCount}</div>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-300 p-0.5">
+                    <button type="button" onClick={() => setImportMode('replace')} className={`seg !py-2 !text-sm ${importMode === 'replace' ? 'is-active' : ''}`}>Replace them</button>
+                    <button type="button" onClick={() => setImportMode('add')} className={`seg !py-2 !text-sm ${importMode === 'add' ? 'is-active' : ''}`}>Add to them</button>
+                  </div>
+                </div>
+              </div>
+            )}
+            <div>
+              <div className="flex flex-wrap items-end justify-between gap-2 mb-1.5">
+                <div className="text-xs font-medium text-slate-600">
+                  {fullFormat ? 'Full office plan (with dates and shifts)' : '2. Paste or type: Room No., Number of Students, Invigilators Required (optional)'}
+                </div>
+                <div className="flex gap-1.5">
+                  <a href="/room-plan-template.xlsx" download="Room list template.xlsx" className="btn-secondary !px-2.5 !py-1 !text-xs"><Download size={13} />Excel</a>
+                  <button type="button" onClick={downloadRoomPlanTemplate} className="btn-secondary !px-2.5 !py-1 !text-xs"><Download size={13} />CSV</button>
+                  <label className="btn-secondary !px-2.5 !py-1 !text-xs cursor-pointer">
+                    <FileUp size={13} />Open file
+                    <input type="file" accept=".csv,.tsv,.txt,text/csv" className="hidden"
+                      onChange={async e => { const f = e.target.files?.[0]; if (f) setImportText(await f.text()); e.target.value = ''; }} />
+                  </label>
+                </div>
+              </div>
+              <textarea
+                value={importText}
+                onChange={e => setImportText(e.target.value)}
+                placeholder={'Room No.\tNumber of Students\tInvigilators Required\n10\t80\n22\t103\n27+28\t53\t3\n\nor just type:  10 80'}
+                className="w-full h-36 px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs"
+                spellCheck={false}
+              />
+              <p className="text-xs text-slate-500 mt-1">
+                Copy the three columns from Excel or Google Sheets, or type one room per line. Leave invigilators blank to use the rule:
+                1 per {rule.studentsPerInvigilator} students, at least {rule.minInvigilators}{rule.smallRoomMax ? `, only 1 for ${rule.smallRoomMax} or fewer` : ''}.
+              </p>
+            </div>
+
+            {!fullFormat && simple && simple.errors.length > 0 && (
+              <div className="tone-rose rounded-lg p-3 space-y-0.5">{simple.errors.map((e, i) => <div key={`se-${i}`}>{e}</div>)}</div>
+            )}
+            {!fullFormat && simple && simple.warnings.length > 0 && (
+              <div className="tone-amber rounded-lg p-3">{simple.warnings.map((w, i) => <div key={`sw-${i}`}>{w}</div>)}</div>
+            )}
+            {!fullFormat && simple && simple.rooms.length > 0 && totals && (
+              <div className="rounded-lg border border-slate-200 overflow-hidden">
+                <div className="theme-panel px-3 py-2 border-b border-slate-200 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                  <span className="font-semibold text-slate-900">Shift {importShift} · {shiftName(importShift)}</span>
+                  <span className="text-slate-600">{totals.rooms} rooms · {totals.students} students · {totals.inv} invigilators</span>
+                </div>
+                <div className="overflow-x-auto max-h-64">
+                  <table className="min-w-full text-sm admin-table">
+                    <thead><tr><th className="text-left">Room</th><th className="text-left">Floor</th><th className="text-right">Students</th><th className="text-right">Invigilators</th></tr></thead>
+                    <tbody>
+                      {simple.rooms.map(r => {
+                        const info = getRoomInfo(r.roomNo);
+                        const over = info && r.students > info.capacity;
+                        return (
+                          <tr key={`sp-${r.roomNo}`}>
+                            <td className="font-medium text-slate-900">{r.roomNo}{!info && <span className="ml-1.5 tone-badge tone-amber" title="Not in Admin → Rooms">new room</span>}</td>
+                            <td className="text-slate-600">{info?.floor !== undefined ? formatFloor(info.floor) : '—'}</td>
+                            <td className="text-right tabular-nums">{r.students}{over && <span className="ml-1.5 tone-badge tone-amber">usual max {info!.capacity}</span>}</td>
+                            <td className="text-right tabular-nums">{invigilatorsFor(r)}{!r.invigilators && <span className="text-xs text-slate-400"> rule</span>}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {fullFormat && res && res.errors.length > 0 && (
+              <div className="tone-rose rounded-lg p-3 space-y-0.5">{res.errors.map((e, i) => <div key={`err-${i}`}>{e}</div>)}</div>
+            )}
+            {fullFormat && res && res.plans.map(p => (
+              <div key={`${p.date}-${p.shift}`} className="theme-panel rounded-lg px-3 py-2 text-sm">
+                <b>{formatISODateLocal(p.date, 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</b> · Shift {p.shift} – {shiftName(p.shift)} · {p.rooms.length} rooms · {p.rooms.reduce((s, r) => s + r.students, 0)} students
+              </div>
+            ))}
           </div>
-          <div className="px-5 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="px-5 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" className="h-4 w-4 accent-blue-600" checked={importAutoFill} onChange={e => setImportAutoFill(e.target.checked)} />
-              Run Smart Fill afterwards (for the date open now)
+              Then Smart Fill the teachers
             </label>
-            <button type="button"
-              disabled={!res || res.errors.length > 0 || res.plans.length === 0}
-              onClick={applyRoomPlan}
-              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-sm font-medium">
-              Import {res && res.plans.length ? `${res.plans.reduce((s, p) => s + p.rooms.length, 0)} rooms` : ''}
+            <button type="button" disabled={!canImport} onClick={fullFormat ? applyRoomPlan : applySimpleImport} className="btn-primary">
+              <Check size={15} />
+              {fullFormat
+                ? `Import ${res ? res.plans.reduce((s, p) => s + p.rooms.length, 0) : 0} rooms`
+                : `Create ${totals?.rooms || 0} room${totals?.rooms === 1 ? '' : 's'} in Shift ${importShift}`}
             </button>
           </div>
         </div>
       </div>
     );
   };
+
 
 
   const downloadFacultyJson = () => {
@@ -5129,14 +5213,14 @@ export default function DutyRoster() {
                       ) : (
                         <>
                           <h1 className="text-xl sm:text-2xl font-semibold mt-1">No upcoming exam saved yet</h1>
-                          <p className="text-sm hero-muted mt-1">{draftDates.length ? `Drafts waiting for ${draftDates.slice(0, 3).map(d => formatISODateLocal(d, 'en-GB', { day: 'numeric', month: 'short' })).join(', ')}${draftDates.length > 3 ? '…' : ''}.` : 'Import the office room plan to start the next chart.'}</p>
+                          <p className="text-sm hero-muted mt-1">{draftDates.length ? `Drafts waiting for ${draftDates.slice(0, 3).map(d => formatISODateLocal(d, 'en-GB', { day: 'numeric', month: 'short' })).join(', ')}${draftDates.length > 3 ? '…' : ''}.` : 'Open the Duty Roster, pick the date, and import the rooms to start the next chart.'}</p>
                         </>
                       )}
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {next && <button type="button" onClick={() => openSavedDate(next.date)} className="hero-btn-primary"><ClipboardList size={16} />Open roster</button>}
                       {!next && draftDates[0] && <button type="button" onClick={() => openSavedDate(draftDates[0])} className="hero-btn-primary"><ClipboardList size={16} />Continue draft</button>}
-                      {isAdminMode && <button type="button" onClick={() => { setViewMode('roster'); setImportOpen(true); }} className="hero-btn"><Upload size={16} />Import room plan</button>}
+                      {isAdminMode && <button type="button" onClick={() => { setViewMode('roster'); setImportMessage(''); setImportShift(shiftMode === 'afternoon' ? 2 : 1); setImportOpen(true); }} className="hero-btn"><Upload size={16} />Import rooms</button>}
                       {!isAdminMode && <button type="button" onClick={() => setViewMode('roster')} className="hero-btn"><ClipboardList size={16} />Duty roster</button>}
                     </div>
                   </div>
@@ -7247,73 +7331,88 @@ export default function DutyRoster() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
-            <div className={`theme-card rounded-xl shadow-sm p-4 sm:p-6 ${isAdminMode ? '' : 'hidden'}`}>
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                    <TrendingUp size={18} />
-                    Smart Fill
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Enter rooms and students first. Suggests teachers with the fewest past duties, respecting FID, leave and the Don&apos;t list,
-                    {settings.rules.femalePerRoom ? 'with a female teacher in every room, ' : ''}{settings.rules.morningOutOfShift2 ? 'Morning teachers kept out of Shift 2, ' : ''}{settings.rules.seniorFloors.enabled ? `senior teachers (${settings.rules.seniorFloors.seniorAge}+) kept on the ground or first floor, ` : ''}
-                    Colleagues who have often worked together are slightly preferred.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2 shrink-0">
-                  <button type="button" onClick={() => { setImportMessage(''); setImportOpen(true); }}
-                    className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium flex items-center gap-1">
-                    <Upload size={15} />Import room plan
-                  </button>
-                  <button type="button" onClick={() => runSmart('fill')}
-                    className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium">
-                    Fill empty slots
-                  </button>
-                  <button type="button" onClick={() => runSmart('reshuffle')}
-                    className="px-3 py-2 rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50 text-sm font-medium">
-                    Reshuffle
-                  </button>
-                  {smartUndo && (
-                    <button type="button" onClick={undoSmart}
-                      className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium">
-                      Undo
-                    </button>
-                  )}
-                </div>
-              </div>
-              {importMessage && <div className="mt-3 text-sm text-blue-800">{importMessage}</div>}
-              {smartReport && (
-                <div className="mt-3 text-sm text-slate-700 space-y-1">
-                  <div>
-                    {smartReport.mode === 'reshuffle' ? 'Reshuffled' : 'Filled'} {smartReport.filled} slot{smartReport.filled === 1 ? '' : 's'}
-                    {smartReport.supervisorsFilled ? ` and ${smartReport.supervisorsFilled} supervisor${smartReport.supervisorsFilled === 1 ? '' : 's'}` : ''}
-                    {' '}· based on {smartReport.learnedFrom} saved roster{smartReport.learnedFrom === 1 ? '' : 's'}. Review and adjust, then save.
+            {isAdminMode && (() => {
+              const r = settings.rules;
+              const specialCount = allFaculty.filter(f => f.dutyRule && !f.retired).length;
+              const rules: { on: boolean; label: string; hint: string; kind: 'must' | 'prefer' }[] = [
+                { on: true, kind: 'must', label: 'Only teachers free that day', hint: 'FID days, leave dates, retired and duty-exempt teachers are left out.' },
+                { on: true, kind: 'must', label: 'One duty per shift', hint: allowRepeatDuty ? 'Repeat duty is on, so one person may do both shifts.' : 'And one per day, unless Repeat duty is switched on.' },
+                { on: specialCount > 0, kind: 'must', label: 'Special arrangements', hint: specialCount ? `${specialCount} teacher(s): “not for duty” or “rooms of 4+ only”, never supervisor.` : 'None set.' },
+                { on: can(userRole, 'dontPairs') && avoidPairs.length > 0, kind: 'must', label: 'Don’t-pair list', hint: avoidPairs.length ? `${avoidPairs.length} pair(s) kept apart; only broken if no one else is free, and reported.` : 'No pairs set.' },
+                { on: r.femalePerRoom, kind: 'must', label: 'A female invigilator in every room', hint: 'Reported if no woman is free for a room.' },
+                { on: true, kind: 'prefer', label: 'Fewest duties first', hint: 'Fairness across the whole session; ties are shuffled.' },
+                { on: true, kind: 'prefer', label: 'Rest after the previous exam day', hint: 'Those on duty last exam day go after those who were not.' },
+                { on: r.seniorFloors.enabled, kind: 'prefer', label: `Seniors (${r.seniorFloors.seniorAge}+) on ground/1st floor`, hint: `Upper floors are filled first with younger staff; ${r.seniorFloors.strictAge}+ almost never go up.` },
+                { on: r.morningOutOfShift2, kind: 'prefer', label: 'Morning section kept out of Shift 2', hint: `Shift 2 = ${settings.shifts.shift2.name}.` },
+                { on: true, kind: 'prefer', label: 'Experienced supervisors', hint: 'Supervisors come from people who have supervised before, in turn.' },
+                { on: true, kind: 'prefer', label: 'Familiar pairs, slightly', hint: 'Colleagues who often worked together get a small boost.' }
+              ];
+              const active = rules.filter(x => x.on);
+              return (
+                <div className="theme-card rounded-xl p-4 sm:p-6">
+                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2"><Sparkles size={18} />Smart Fill</h2>
+                      <p className="text-sm text-slate-500 mt-0.5">Import the rooms, then let Smart Fill place teachers. Review, adjust and save.</p>
+                    </div>
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 shrink-0">
+                      <button type="button" onClick={() => { setImportMessage(''); setImportShift(shiftMode === 'afternoon' ? 2 : 1); setImportOpen(true); }} className="btn-secondary justify-center col-span-2 sm:col-span-1">
+                        <Upload size={15} />Import rooms
+                      </button>
+                      <button type="button" onClick={() => runSmart('fill')} className="btn-primary justify-center"><Sparkles size={15} />Fill empty</button>
+                      <button type="button" onClick={() => runSmart('reshuffle')} className="btn-secondary justify-center"><RefreshCw size={15} />Reshuffle</button>
+                      {smartUndo && <button type="button" onClick={undoSmart} className="btn-secondary justify-center col-span-2 sm:col-span-1">Undo</button>}
+                    </div>
                   </div>
-                  {smartReport.unfilled > 0 && (
-                    <div className="text-amber-700">{smartReport.unfilled} slot{smartReport.unfilled === 1 ? '' : 's'} left empty: not enough available faculty.</div>
-                  )}
-                  {isAdminMode && smartReport.emergencyPairs.length > 0 && (
-                    <div className="text-rose-700">
-                      Emergency: no one else was free, so a Don&apos;t pair shares a room —{' '}
-                      {smartReport.emergencyPairs.map(p => `Shift ${p.shift} Room ${p.roomNo}: ${p.a} & ${p.b}`).join('; ')}
+
+                  <details className="mt-4 group">
+                    <summary className="cursor-pointer list-none flex items-center gap-2 text-sm text-slate-600 select-none">
+                      <ListChecks size={15} />
+                      <span>Follows {active.filter(x => x.kind === 'must').length} rules and {active.filter(x => x.kind === 'prefer').length} preferences</span>
+                      <ChevronDown size={14} className="transition-transform group-open:rotate-180" />
+                    </summary>
+                    <ul className="mt-3 grid sm:grid-cols-2 gap-x-6 gap-y-2">
+                      {rules.map(x => (
+                        <li key={x.label} className={`flex items-start gap-2 text-sm ${x.on ? '' : 'opacity-50'}`}>
+                          <span className={`mt-0.5 shrink-0 inline-flex h-4 w-4 items-center justify-center rounded-full ${x.on ? (x.kind === 'must' ? 'bg-accent text-white' : 'tone-emerald') : 'tone-slate'}`}>
+                            {x.on ? <Check size={11} /> : <X size={10} />}
+                          </span>
+                          <span>
+                            <span className="text-slate-800">{x.label}</span>
+                            <span className="ml-1.5 text-[10px] uppercase tracking-wide text-slate-400">{x.kind === 'must' ? 'rule' : 'preference'}</span>
+                            <span className="block text-xs text-slate-500">{x.hint}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {isFullAdmin && <p className="mt-3 text-xs text-slate-500">Change these in Admin → Allotment rules.</p>}
+                  </details>
+
+                  {importMessage && <div className="mt-3 tone-blue rounded-lg px-3 py-2 text-sm">{importMessage}</div>}
+                  {smartReport && (
+                    <div className="mt-3 rounded-lg border border-slate-200 p-3 text-sm space-y-1.5">
+                      <div className="flex items-center gap-2 text-slate-800">
+                        <span className="tone-badge tone-emerald"><Check size={12} />{smartReport.mode === 'reshuffle' ? 'Reshuffled' : 'Filled'}</span>
+                        {smartReport.filled} place{smartReport.filled === 1 ? '' : 's'}
+                        {smartReport.supervisorsFilled ? ` + ${smartReport.supervisorsFilled} supervisor${smartReport.supervisorsFilled === 1 ? '' : 's'}` : ''}
+                        <span className="text-slate-500">· learned from {smartReport.learnedFrom} saved roster{smartReport.learnedFrom === 1 ? '' : 's'}</span>
+                      </div>
+                      {smartReport.unfilled > 0 && <div className="text-amber-700">{smartReport.unfilled} place{smartReport.unfilled === 1 ? '' : 's'} left empty: not enough teachers free.</div>}
+                      {smartReport.emergencyPairs.length > 0 && can(userRole, 'dontPairs') && (
+                        <div className="text-rose-700">Don’t pair shares a room (no one else free): {smartReport.emergencyPairs.map(p => `Shift ${p.shift} Room ${p.roomNo}: ${p.a} & ${p.b}`).join('; ')}</div>
+                      )}
+                      {smartReport.roomsWithoutFemale.length > 0 && <div className="text-amber-700">No female teacher free for: {smartReport.roomsWithoutFemale.map(x => `Shift ${x.shift} Room ${x.roomNo}`).join(', ')}</div>}
+                      {smartReport.seniorsUpstairs.length > 0 && <div className="text-amber-700">Senior teachers above the first floor: {smartReport.seniorsUpstairs.map(x => `${x.name} – Room ${x.roomNo}, ${formatFloor(x.floor)}`).join('; ')}</div>}
+                      {smartReport.morningInShift2.length > 0 && <div className="text-amber-700">Morning teachers in Shift 2: {smartReport.morningInShift2.join(', ')}</div>}
+                      {(smartReport.backToBack || []).length > 0 && <div className="text-slate-600">Also on duty last exam day (no one else free): {smartReport.backToBack.join(', ')}</div>}
+                      {!smartReport.unfilled && !smartReport.emergencyPairs.length && !smartReport.roomsWithoutFemale.length && !smartReport.seniorsUpstairs.length && !smartReport.morningInShift2.length && (
+                        <div className="text-slate-600">All rules met.</div>
+                      )}
                     </div>
-                  )}
-                  {smartReport.roomsWithoutFemale.length > 0 && (
-                    <div className="text-amber-700">
-                      No female teacher free for: {smartReport.roomsWithoutFemale.map(r => `Shift ${r.shift} Room ${r.roomNo}`).join(', ')}
-                    </div>
-                  )}
-                  {smartReport.seniorsUpstairs.length > 0 && (
-                    <div className="text-amber-700">
-                      Senior teachers above the first floor (no one else suitable was free): {smartReport.seniorsUpstairs.map(x => `${x.name} – Room ${x.roomNo}, ${formatFloor(x.floor)}`).join('; ')}
-                    </div>
-                  )}
-                  {smartReport.morningInShift2.length > 0 && (
-                    <div className="text-amber-700">Morning teachers placed in Shift 2 (no one else free): {smartReport.morningInShift2.join(', ')}</div>
                   )}
                 </div>
-              )}
-            </div>
+              );
+            })()}
 
             {shiftMode !== 'afternoon' && (
               <ShiftCard

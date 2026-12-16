@@ -228,3 +228,83 @@ export const roomPlanTemplateCsv = () =>
     '18.12.2026,2,1 pm onwards,27+28,53,,MHIS',
     '18.12.2026,2,1 pm onwards,10,60,4,All 4 year B.Com'
   ].join('\n') + '\n';
+
+// ---------- Simple room list (one shift at a time) ----------
+//
+//   Room No.   Number of Students   Invigilators Required (optional)
+//   10         80
+//   27+28      53                   3
+//
+// The date and shift are chosen in the app. Cells pasted from Excel/Sheets, CSV, or plain
+// "10 80" lines all work. A header row is optional. If the text has Date/Shift columns, use
+// parseRoomPlan instead (detected by `hasDateOrShift`).
+
+export const SIMPLE_ROOMS_HEADER = ['Room No.', 'Number of Students', 'Invigilators Required'];
+
+export interface SimpleRoomsResult {
+  rooms: PlannedRoom[];
+  errors: string[];
+  warnings: string[];
+  hasDateOrShift: boolean;
+}
+
+export const parseSimpleRooms = (text: string): SimpleRoomsResult => {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const rooms: PlannedRoom[] = [];
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').filter(l => l.trim() !== '');
+  if (!lines.length) return { rooms, errors, warnings, hasDateOrShift: false };
+
+  const first = lines[0];
+  const delim = first.includes('\t') ? '\t' : first.includes(';') && !first.includes(',') ? ';' : first.includes(',') ? ',' : '';
+  const split = (line: string) => (delim
+    ? splitLine(line, delim)
+    : line.trim().replace(/^room\s*(no\.?)?\s*/i, '').replace(/\s*\+\s*/g, '+').split(/\s+/));
+
+  const head = (delim ? splitLine(first, delim) : first.trim().split(/\s+/)).map(h => h.toLowerCase().replace(/\s+/g, ' ').trim());
+  // A header names the columns; a data row starts with a room number (optionally "Room 12").
+  const isHeader = /room|student|invig|candidate|strength|hall/i.test(first) && !/^\s*(room\s*(no\.?)?\s*)?\d/i.test(first);
+  const hasDateOrShift = isHeader && head.some(h => /^(date|exam date|shift|session)$/.test(h));
+  if (hasDateOrShift) return { rooms, errors, warnings, hasDateOrShift };
+
+  let cRoom = 0, cStudents = 1, cInv = 2;
+  if (isHeader && delim) {
+    const find = (re: RegExp) => head.findIndex(h => re.test(h));
+    const r = find(/room|hall/), st = find(/student|candidate|strength|total/), iv = find(/invig/);
+    if (r < 0 || st < 0) {
+      errors.push('The header needs a "Room No." and a "Number of Students" column.');
+      return { rooms, errors, warnings, hasDateOrShift };
+    }
+    cRoom = r; cStudents = st; cInv = iv;
+  }
+
+  lines.slice(isHeader ? 1 : 0).forEach((line, i) => {
+    const rowNo = i + (isHeader ? 2 : 1);
+    const cells = split(line);
+    const roomNo = (cells[cRoom] || '').trim().replace(/^room\s*/i, '').replace(/\s*\+\s*/g, '+');
+    const studentsRaw = (cells[cStudents] || '').trim();
+    if (!roomNo && !studentsRaw) return;
+    if (/total/i.test(roomNo)) return;
+    if (!roomNo) { errors.push(`Row ${rowNo}: room number is missing.`); return; }
+    const students = parseInt(studentsRaw.replace(/[^\d]/g, ''), 10);
+    if (!Number.isFinite(students) || students <= 0) { errors.push(`Row ${rowNo}: Room ${roomNo} needs a number of students.`); return; }
+    const invRaw = cInv >= 0 ? (cells[cInv] || '').trim() : '';
+    const invigilators = invRaw ? parseInt(invRaw, 10) : undefined;
+    if (invRaw && (!Number.isFinite(invigilators) || (invigilators as number) < 1 || (invigilators as number) > 20)) {
+      errors.push(`Row ${rowNo}: invigilators "${invRaw}" for Room ${roomNo} should be 1–20, or left blank.`);
+      return;
+    }
+    const same = rooms.find(r => r.roomNo.toLowerCase() === roomNo.toLowerCase());
+    if (same) {
+      same.students += students;
+      if (invigilators) same.invigilators = (same.invigilators || 0) + invigilators;
+      warnings.push(`Room ${roomNo} is listed twice; students added up (${same.students}).`);
+    } else {
+      rooms.push({ roomNo, students, invigilators, details: '' });
+    }
+  });
+  return { rooms, errors, warnings, hasDateOrShift };
+};
+
+export const simpleRoomsTemplateCsv = () =>
+  [SIMPLE_ROOMS_HEADER.join(','), '2,18,', '10,80,', '23,37,', '27+28,53,3'].join('\n') + '\n';
