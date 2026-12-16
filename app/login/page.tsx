@@ -97,10 +97,14 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 flex items-center justify-center p-6">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8 border border-slate-200">
-        <h1 className="text-2xl font-bold text-slate-900 mb-1">{config?.shortName || ''} Duty Roster</h1>
-        <p className="text-sm text-slate-600 mb-6">{config?.collegeName || ' '}</p>
+    <div className="min-h-screen login-bg flex items-center justify-center p-5">
+      <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-7 sm:p-9 border border-white/60">
+        <div className="flex flex-col items-center text-center mb-7">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.svg" alt="" width={64} height={64} className="h-16 w-16 mb-4 drop-shadow-lg" />
+          <h1 className="text-2xl font-bold text-slate-900">Exam Duty Roster</h1>
+          <p className="text-sm text-slate-600 mt-1">{config?.collegeName || ' '}</p>
+        </div>
 
         {config && !config.googleClientId && (
           <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 p-3 rounded-lg mb-4">

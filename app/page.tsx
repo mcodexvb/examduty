@@ -12,7 +12,7 @@ import { Faculty, Room, InvigilatorSlot, DragItem, DutyAssignment, ShiftData, Av
 import { saveDutyAssignment, getDutyAssignmentByDate, updateDutyCounts, initializeFacultyData, getAllFaculty, getDutyHistoryByFaculty, getAllDutyAssignments, getAllDutyHistory, resetDutyCountsForDate, resetAllDutyCounts, exportBackupData, importBackupData, deleteDutyAssignment, clearAllDutyAssignments, replaceFacultyData, updateFacultyRecord, syncFacultyMetadataFromSeed, isFacultyRetiredOn, getAvoidPairs, saveAvoidPairs, isAvoidPair } from '@/lib/db-utils';
 
 type ViewMode = 'roster' | 'directory' | 'dashboard' | 'about' | 'admin';
-type AdminSection = 'overview' | 'activity' | 'users' | 'dontpairs' | 'college' | 'rooms' | 'shifts' | 'rules' | 'pay' | 'data';
+type AdminSection = 'overview' | 'activity' | 'users' | 'committees' | 'dontpairs' | 'college' | 'rooms' | 'shifts' | 'rules' | 'pay' | 'data';
 type ActivityItem = {
   id: number; at: string; action: string; role: string; email: string; name: string;
   detail: Record<string, any>; ip: string; place: string; device: string;
@@ -907,6 +907,10 @@ export default function DutyRoster() {
   const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [memberRoleFilter, setMemberRoleFilter] = useState<'all' | Role>('all');
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [newMember, setNewMember] = useState<{ name: string; email: string; role: Role }>({ name: '', email: '', role: 'committee' });
+  const [committeeNewName, setCommitteeNewName] = useState<Record<'university' | 'college', string>>({ university: '', college: '' });
   const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
   const [activityNext, setActivityNext] = useState<number | null>(null);
   const [activityLoading, setActivityLoading] = useState(false);
@@ -1452,6 +1456,9 @@ export default function DutyRoster() {
     mq.addEventListener?.('change', onChange);
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
+  useEffect(() => {
+    if (settings.committees) setExamCommittees(prev => ({ ...prev, ...settings.committees }));
+  }, [settings.committees]);
   const resolvedTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
 
   useEffect(() => {
@@ -3279,8 +3286,9 @@ export default function DutyRoster() {
   const ADMIN_SECTIONS: { id: AdminSection; label: string; group: string; icon: React.ReactNode; hint: string }[] = [
     { id: 'overview', label: 'Overview', group: 'Admin', icon: <LayoutDashboard size={16} />, hint: 'Status of the app and recent activity.' },
     { id: 'activity', label: 'Activity log', group: 'Admin', icon: <Activity size={16} />, hint: 'Who signed in, saved, printed or downloaded, and when.' },
-    { id: 'users', label: 'Users & roles', group: 'Admin', icon: <UserCog size={16} />, hint: 'Who may use the app and what they may do.' },
-    { id: 'dontpairs', label: 'Don’t-pair list', group: 'Admin', icon: <Shield size={16} />, hint: 'Colleagues who should not share an exam room. Confidential.' },
+    { id: 'users', label: 'Members & roles', group: 'People', icon: <UserCog size={16} />, hint: 'Everyone who can sign in, and what they may do.' },
+    { id: 'committees', label: 'Exam committees', group: 'People', icon: <Users size={16} />, hint: 'University and college exam committees shown on the About page.' },
+    { id: 'dontpairs', label: 'Don’t-pair list', group: 'People', icon: <Shield size={16} />, hint: 'Colleagues who should not share an exam room. Confidential.' },
     { id: 'college', label: 'College', group: 'Configuration', icon: <Building2 size={16} />, hint: 'Names printed on charts and reports.' },
     { id: 'rooms', label: 'Rooms', group: 'Configuration', icon: <DoorOpen size={16} />, hint: 'Exam rooms, their usual capacity and floor.' },
     { id: 'shifts', label: 'Shifts', group: 'Configuration', icon: <Clock size={16} />, hint: 'Shift names and default times.' },
@@ -3383,6 +3391,7 @@ export default function DutyRoster() {
   const openAdmin = (section: AdminSection = 'overview') => {
     if (!can(userRole, 'manageSettings')) return;
     setSettingsDraft(normalizeSettings(settings));
+    setMobileNavOpen(false);
     setSettingsMessage('');
     setAdminSection(section);
     setViewMode('admin');
@@ -3575,72 +3584,158 @@ export default function DutyRoster() {
           </div>
         );
 
-      case 'users':
+      case 'users': {
+        const facultyList = allFac.filter(f => !isFacultyRetiredOn(f, todayISO()));
+        const users = usersState?.users || [];
+        const userEmails = new Set(users.map(u => u.email));
+        type Member = { key: string; name: string; email: string; role: Role; facultyId?: string; dept?: string; source: 'user' | 'teacher' };
+        const members: Member[] = [
+          ...users.map(u => {
+            const fac = facultyList.find(f => (f.email || '').toLowerCase() === u.email);
+            return { key: `u-${u.email}`, name: u.name || fac?.name || u.email, email: u.email, role: u.role as Role, facultyId: fac?.id, dept: fac?.department, source: 'user' as const };
+          }),
+          ...facultyList.filter(f => f.email && !userEmails.has(f.email.toLowerCase())).map(f => ({
+            key: `t-${f.id}`, name: f.name, email: (f.email || '').toLowerCase(), role: 'teacher' as Role, facultyId: f.id, dept: f.department, source: 'teacher' as const
+          }))
+        ].sort((a, b) => ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.name.localeCompare(b.name));
+        const shown = memberRoleFilter === 'all' ? members : members.filter(m => m.role === memberRoleFilter);
+        const roleInfo: Record<Role, { tone: string; text: string }> = {
+          admin: { tone: 'role-admin', text: 'Everything: this admin area, members, faculty records and settings.' },
+          'exam-incharge': { tone: 'role-incharge', text: 'Makes and saves duty charts, imports rooms, runs Smart Fill.' },
+          committee: { tone: 'role-committee', text: 'Sees and prints all charts and reports. Cannot edit.' },
+          teacher: { tone: 'role-teacher', text: 'Sees only their own duties and remuneration, on any phone.' }
+        };
+        const pickedFaculty = facultyList.find(f => f.name.toLowerCase() === newMember.name.trim().toLowerCase());
+        const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(newMember.email.trim());
+        const canAdd = emailOk && (newMember.role !== 'teacher' || Boolean(pickedFaculty));
+
+        const setFacultyEmail = (facultyId: string, email: string | undefined) => {
+          const updated = updateFacultyRecord(facultyId, { email });
+          if (!updated) return;
+          setDataVersion(v => v + 1);
+          void syncBackupToBlob(['faculty']);
+        };
+        const addMember = () => {
+          if (!canAdd) return;
+          const email = newMember.email.trim().toLowerCase();
+          if (pickedFaculty && (pickedFaculty.email || '').toLowerCase() !== email) setFacultyEmail(pickedFaculty.id, email);
+          if (newMember.role === 'teacher') {
+            if (userEmails.has(email)) void saveUsersList(users.filter(u => u.email !== email));
+            setSettingsMessage(`${pickedFaculty?.name} can now sign in and see their own duties.`);
+          } else {
+            const rest = users.filter(u => u.email !== email);
+            void saveUsersList([...rest, { email, role: newMember.role as AppUser['role'], name: (pickedFaculty?.name || newMember.name).trim() || undefined }]);
+          }
+          setNewMember({ name: '', email: '', role: 'committee' });
+          setAddMemberOpen(false);
+        };
+        const changeRole = (m: Member, role: Role) => {
+          if (role === m.role) return;
+          if (role === 'teacher') {
+            if (!m.facultyId) { alert('Only someone on the faculty list can be a Teacher. Link them to a faculty record first.'); return; }
+            void saveUsersList(users.filter(u => u.email !== m.email));
+          } else {
+            const rest = users.filter(u => u.email !== m.email);
+            void saveUsersList([...rest, { email: m.email, role: role as AppUser['role'], name: m.name !== m.email ? m.name : undefined }]);
+          }
+        };
+        const removeMember = (m: Member) => {
+          if (!window.confirm(`Remove ${m.name}${m.name !== m.email ? ` (${m.email})` : ''}? They lose access at once.`)) return;
+          if (m.source === 'user') void saveUsersList(users.filter(u => u.email !== m.email));
+          if (m.facultyId && m.source === 'teacher') setFacultyEmail(m.facultyId, undefined);
+        };
+
         return (
           <div className="space-y-5 text-sm">
-            <div className="grid sm:grid-cols-2 gap-2">
-              {ROLES.map(r => (
-                <div key={r} className="theme-panel rounded-lg px-3 py-2">
-                  <div className="font-semibold text-slate-900 text-sm">{ROLE_LABELS[r]}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    {r === 'admin' ? 'Everything, including this admin area, users and faculty records.'
-                      : r === 'exam-incharge' ? 'Makes and saves duty charts, Smart Fill and the Don’t list.'
-                      : r === 'committee' ? 'Sees and prints all charts and reports; cannot edit.'
-                      : 'Sees only their own duties. Add their Google email to their faculty record.'}
-                  </div>
-                </div>
-              ))}
+            {/* Role gallery — swipe on phones; tap a card to filter */}
+            <div className="role-gallery -mx-5 sm:-mx-6 px-5 sm:px-6" role="tablist" aria-label="Filter by role">
+              {(['all', ...ROLES] as const).map(r => {
+                const count = r === 'all' ? members.length : members.filter(m => m.role === r).length;
+                return (
+                  <button key={r} type="button" role="tab" aria-selected={memberRoleFilter === r}
+                    onClick={() => setMemberRoleFilter(r)}
+                    className={`role-card ${r === 'all' ? 'role-all' : roleInfo[r].tone} ${memberRoleFilter === r ? 'is-active' : ''}`}>
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">{r === 'all' ? 'Everyone' : ROLE_LABELS[r]}</span>
+                      <span className="role-count">{count}</span>
+                    </span>
+                    <span className="block text-xs mt-1.5 opacity-80 leading-snug">{r === 'all' ? 'All people who can sign in.' : roleInfo[r].text}</span>
+                  </button>
+                );
+              })}
             </div>
+
             {!usersState ? <p className="text-slate-500">Loading…</p> : (
               <>
                 {!usersState.storageReady && (
-                  <div className="rounded-lg border border-amber-300 bg-amber-50 text-amber-800 p-3 text-xs">
-                    The server needs the BACKUP_ENCRYPTION_KEY secret before users can be saved (see SETUP.md).
+                  <div className="tone-amber rounded-lg p-3 text-xs">The server needs the BACKUP_ENCRYPTION_KEY secret before members can be saved.</div>
+                )}
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-slate-600">{shown.length} {memberRoleFilter === 'all' ? 'members' : ROLE_LABELS[memberRoleFilter as Role]}</div>
+                  <button type="button" onClick={() => setAddMemberOpen(v => !v)} className="btn-primary"><Plus size={15} />Add member</button>
+                </div>
+
+                {addMemberOpen && (
+                  <div className="add-member rounded-xl p-4 space-y-3">
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className={label}>Faculty member (or type any name)</label>
+                        <input className={input} list="member-faculty-options" placeholder="Start typing a name…" value={newMember.name}
+                          onChange={e => {
+                            const name = e.target.value;
+                            const f = facultyList.find(x => x.name.toLowerCase() === name.trim().toLowerCase());
+                            setNewMember(v => ({ ...v, name, email: f?.email && !v.email ? f.email : v.email }));
+                          }} />
+                        <datalist id="member-faculty-options">
+                          {facultyList.map(f => <option key={f.id} value={f.name}>{f.department}</option>)}
+                        </datalist>
+                        <div className="text-[11px] text-slate-500 mt-1">
+                          {pickedFaculty ? `${pickedFaculty.department} · ${pickedFaculty.designation}` : 'Not on the faculty list? Fine for office staff — they cannot be a Teacher.'}
+                        </div>
+                      </div>
+                      <div>
+                        <label className={label}>Google email they sign in with</label>
+                        <input className={input} type="email" placeholder="name@gmail.com" value={newMember.email} onChange={e => setNewMember(v => ({ ...v, email: e.target.value }))} />
+                      </div>
+                    </div>
+                    <div>
+                      <label className={label}>Role</label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {ROLES.map(r => (
+                          <button key={r} type="button" onClick={() => setNewMember(v => ({ ...v, role: r }))}
+                            className={`role-pick ${roleInfo[r].tone} ${newMember.role === r ? 'is-active' : ''}`}>{ROLE_LABELS[r]}</button>
+                        ))}
+                      </div>
+                      {newMember.role === 'teacher' && !pickedFaculty && <div className="text-xs text-amber-700 mt-1.5">Pick a name from the faculty list to make them a Teacher.</div>}
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setAddMemberOpen(false)} className="btn-secondary">Cancel</button>
+                      <button type="button" disabled={!canAdd} onClick={addMember} className="btn-primary"><Check size={15} />Add</button>
+                    </div>
                   </div>
                 )}
-                <div className="overflow-x-auto rounded-lg border border-slate-200">
-                  <table className="min-w-full text-sm admin-table">
-                    <thead><tr><th className="text-left">Person</th><th className="text-left w-56">Role</th><th className="w-12" /></tr></thead>
-                    <tbody>
-                      {usersState.users.length === 0 && (
-                        <tr><td colSpan={3} className="text-slate-500">No users added yet. Teachers don&apos;t need to be added here.</td></tr>
-                      )}
-                      {usersState.users.map(u => (
-                        <tr key={u.email}>
-                          <td>
-                            <div className="font-medium text-slate-800">{u.name || u.email}</div>
-                            {u.name && <div className="text-xs text-slate-500">{u.email}</div>}
-                          </td>
-                          <td>
-                            <select value={u.role} className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-sm"
-                              onChange={e => void saveUsersList(usersState.users.map(x => x.email === u.email ? { ...x, role: e.target.value as AppUser['role'] } : x))}>
-                              {ROLES.filter(r => r !== 'teacher').map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                            </select>
-                          </td>
-                          <td className="text-right">
-                            <button type="button" className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50" aria-label={`Remove ${u.email}`}
-                              onClick={() => { if (window.confirm(`Remove ${u.email}? They will lose access at once.`)) void saveUsersList(usersState.users.filter(x => x.email !== u.email)); }}>
-                              <Trash2 size={15} />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="theme-panel rounded-lg p-3">
-                  <div className="text-xs font-semibold text-slate-700 mb-2">Add a person</div>
-                  <div className="grid sm:grid-cols-[2fr_1.3fr_1.3fr_auto] gap-2">
-                    <input className={input} type="email" placeholder="Google email" value={newUser.email} onChange={e => setNewUser(v => ({ ...v, email: e.target.value }))} />
-                    <input className={input} placeholder="Name (optional)" value={newUser.name} onChange={e => setNewUser(v => ({ ...v, name: e.target.value }))} />
-                    <select className={input} value={newUser.role} onChange={e => setNewUser(v => ({ ...v, role: e.target.value as AppUser['role'] }))}>
-                      {ROLES.filter(r => r !== 'teacher').map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                    </select>
-                    <button type="button" disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(newUser.email.trim())}
-                      onClick={() => { void saveUsersList([...usersState.users, { email: newUser.email.trim().toLowerCase(), role: newUser.role, name: newUser.name.trim() || undefined }]); setNewUser({ email: '', role: 'committee', name: '' }); }}
-                      className="btn-primary"><Plus size={15} />Add</button>
-                  </div>
-                </div>
+
+                {shown.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-slate-500">No one here yet.</div>
+                ) : (
+                  <ul className="member-list">
+                    {shown.map(m => (
+                      <li key={m.key} className="member-row">
+                        <span className={`avatar ${roleInfo[m.role].tone}`}>{m.name.replace(/^(dr|prof|sri|smt|md)\.?\s+/i, '').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase()}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium text-slate-900 truncate">{m.name}</div>
+                          <div className="text-xs text-slate-500 truncate">{m.name !== m.email ? m.email : ''}{m.dept ? `${m.name !== m.email ? ' · ' : ''}${m.dept}` : ''}</div>
+                        </div>
+                        <select value={m.role} onChange={e => changeRole(m, e.target.value as Role)}
+                          className="member-role px-2 py-1.5 border border-slate-300 rounded-lg text-sm" aria-label={`Role of ${m.name}`}>
+                          {ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                        </select>
+                        <button type="button" onClick={() => removeMember(m)} className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 shrink-0" aria-label={`Remove ${m.name}`}><Trash2 size={15} /></button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <p className="text-xs text-slate-500 flex items-start gap-1.5">
                   <EyeOff size={13} className="mt-0.5 shrink-0" />
                   Owner accounts set on the server are never listed or sent to any browser{usersState.youAreOwner ? ' — yours is one of them' : ''}.
@@ -3649,6 +3744,64 @@ export default function DutyRoster() {
             )}
           </div>
         );
+      }
+
+      case 'committees': {
+        const c = d.committees || examCommittees;
+        const setC = (fn: (prev: NonNullable<CollegeSettings['committees']>) => NonNullable<CollegeSettings['committees']>) =>
+          setD(p => ({ ...p, committees: fn(p.committees || examCommittees) }));
+        const names = allFac.filter(f => !isFacultyRetiredOn(f, todayISO())).map(f => f.name);
+        return (
+          <div className="space-y-5">
+            <p className="text-sm text-slate-600">Shown on the About page for everyone. Type a faculty name (suggestions appear) or anyone else; add “(NTS)” for non-teaching staff.</p>
+            <datalist id="committee-name-options">{names.map(n => <option key={n} value={n} />)}</datalist>
+            <div className="grid lg:grid-cols-2 gap-4">
+              {(['university', 'college'] as const).map(k => (
+                <section key={k} className="theme-panel rounded-xl p-4 space-y-3">
+                  <h3 className="text-sm font-semibold text-slate-900">{k === 'university' ? 'University Exam Committee' : 'College Exam Committee'}</h3>
+                  <div>
+                    <label className={label}>Convenor</label>
+                    <input className={input} list="committee-name-options" value={c[k].convenor}
+                      onChange={e => setC(p => ({ ...p, [k]: { ...p[k], convenor: e.target.value } }))} />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1"><span className={label}>Members ({c[k].members.length})</span></div>
+                    <ol className="space-y-1">
+                      {c[k].members.map((m, i) => (
+                        <li key={`${k}-${m}`} className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-[var(--card-bg)] px-2 py-1.5">
+                          <span className="text-xs text-slate-400 w-5 text-right tabular-nums">{i + 1}</span>
+                          <span className="flex-1 min-w-0 truncate text-sm text-slate-800">{m}</span>
+                          <button type="button" disabled={i === 0} onClick={() => setC(p => { const a = [...p[k].members]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; return { ...p, [k]: { ...p[k], members: a } }; })}
+                            className="p-1 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30" aria-label="Move up"><ChevronDown size={14} className="rotate-180" /></button>
+                          <button type="button" disabled={i === c[k].members.length - 1} onClick={() => setC(p => { const a = [...p[k].members]; [a[i + 1], a[i]] = [a[i], a[i + 1]]; return { ...p, [k]: { ...p[k], members: a } }; })}
+                            className="p-1 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30" aria-label="Move down"><ChevronDown size={14} /></button>
+                          <button type="button" onClick={() => setC(p => ({ ...p, [k]: { ...p[k], members: p[k].members.filter((_, j) => j !== i) } }))}
+                            className="p-1 rounded text-rose-600 hover:bg-rose-50" aria-label={`Remove ${m}`}><X size={14} /></button>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                  <form className="flex gap-2" onSubmit={e => {
+                    e.preventDefault();
+                    const v = committeeNewName[k].trim();
+                    if (!v) return;
+                    setC(p => (p[k].members.some(x => x.toLowerCase() === v.toLowerCase()) ? p : { ...p, [k]: { ...p[k], members: [...p[k].members, v] } }));
+                    setCommitteeNewName(x => ({ ...x, [k]: '' }));
+                  }}>
+                    <input className={input} list="committee-name-options" placeholder="Add a member…" value={committeeNewName[k]}
+                      onChange={e => setCommitteeNewName(x => ({ ...x, [k]: e.target.value }))} />
+                    <button type="submit" className="btn-secondary shrink-0" disabled={!committeeNewName[k].trim()}><Plus size={15} />Add</button>
+                  </form>
+                </section>
+              ))}
+            </div>
+            <div>
+              <label className={label}>Note under the committees</label>
+              <input className={input} value={c.ntsNote} onChange={e => setC(p => ({ ...p, ntsNote: e.target.value }))} />
+            </div>
+          </div>
+        );
+      }
 
       case 'dontpairs': {
         const active = [...allFac].filter(f => !isFacultyRetiredOn(f, todayISO())).sort((x, y) => x.name.localeCompare(y.name));
@@ -3863,13 +4016,28 @@ export default function DutyRoster() {
   const renderAdminConsole = () => {
     const sections = visibleAdminSections;
     const current = sections.find(s => s.id === adminSection) || sections[0];
-    const isSettingsSection = ['college', 'rooms', 'shifts', 'rules', 'pay'].includes(adminSection);
+    const isSettingsSection = ['college', 'rooms', 'shifts', 'rules', 'pay', 'committees'].includes(adminSection);
     const groups = Array.from(new Set(sections.map(s => s.group)));
     return (
       <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-6">
         <div className="grid grid-cols-1 md:grid-cols-[220px_minmax(0,1fr)] gap-4 md:gap-6">
           <aside className="md:sticky md:top-24 md:self-start min-w-0">
-            <nav className="flex md:flex-col gap-1 overflow-x-auto md:overflow-visible pb-1 md:pb-0" aria-label="Admin sections">
+            <div className="md:hidden">
+              <label htmlFor="admin-section" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Admin section</label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--accent)] pointer-events-none">{current.icon}</span>
+                <select id="admin-section" value={current.id} onChange={e => goAdminSection(e.target.value as AdminSection)}
+                  className="w-full appearance-none pl-10 pr-9 py-2.5 border border-slate-300 rounded-xl text-[15px] font-medium">
+                  {groups.map(g => (
+                    <optgroup key={g} label={g}>
+                      {sections.filter(x => x.group === g).map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
+                    </optgroup>
+                  ))}
+                </select>
+                <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+              </div>
+            </div>
+            <nav className="hidden md:flex md:flex-col gap-1" aria-label="Admin sections">
               {groups.map(g => (
                 <React.Fragment key={g}>
                   <div className="hidden md:block px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{g}</div>
@@ -3941,7 +4109,8 @@ export default function DutyRoster() {
         <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6">
           <div className="h-14 flex items-center gap-3">
             <button type="button" onClick={() => setViewMode('roster')} className="flex items-center gap-2.5 shrink-0" aria-label="Duty roster home">
-              <span className="brand-mark">{(settings.college.shortName || 'E').slice(0, 3)}</span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/logo.svg" alt="" width={34} height={34} className="h-[34px] w-[34px] shrink-0" />
               <span className="hidden sm:flex flex-col leading-tight text-left">
                 <span className="text-sm font-semibold text-slate-900">Exam Duty Roster</span>
                 <span className="text-[11px] text-slate-500 max-w-[220px] truncate">{settings.college.name}</span>
@@ -5476,7 +5645,7 @@ export default function DutyRoster() {
                       </button>
                     </div>
                     {!exportAllDates && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-2 gap-3">
                         <div>
                           <label className="block text-xs text-slate-600 mb-1">From</label>
                           <input
@@ -5504,7 +5673,7 @@ export default function DutyRoster() {
                       onClick={downloadRosterCsv}
                       className="btn-primary w-full justify-center"
                     >
-                      Download CSV
+                      <Download size={15} />Download roster CSV
                     </button>
                   </section>
 
@@ -5517,8 +5686,8 @@ export default function DutyRoster() {
                       Full faculty-wise duty count, duty hours, and remuneration based on per-hour rate.
                     </p>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-                      <div>
+                    <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+                      <div className="col-span-2 xl:col-span-1">
                         <label className="block text-xs text-slate-600 mb-1">Report mode</label>
                         <select
                           value={remunerationMode}
@@ -5601,7 +5770,7 @@ export default function DutyRoster() {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-3 gap-2 sm:gap-3">
                       <div className="theme-panel rounded-lg px-3 py-2 text-xs text-slate-600">
                         Dates covered: <span className="font-semibold text-slate-900">{remunerationAssignments.length}</span>
                       </div>
@@ -5613,24 +5782,24 @@ export default function DutyRoster() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-3 gap-2">
                       <button
                         onClick={downloadRemunerationCsv}
-                        className="btn-primary w-full justify-center"
+                        className="btn-secondary w-full justify-center"
                       >
-                        Download CSV
+                        <Download size={15} />CSV
                       </button>
                       <button
                         onClick={downloadRemunerationPdf}
                         className="btn-primary w-full justify-center"
                       >
-                        Download PDF
+                        <Download size={15} />PDF
                       </button>
                       <button
                         onClick={downloadRemunerationWord}
-                        className="btn-primary w-full justify-center"
+                        className="btn-secondary w-full justify-center"
                       >
-                        Download Word
+                        <Download size={15} />Word
                       </button>
                     </div>
 
@@ -6866,27 +7035,8 @@ export default function DutyRoster() {
               <div className="theme-panel rounded-xl p-4 border border-slate-200">
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-sm font-bold text-slate-900">University Exam Committee</h3>
-                  {!committeeEditMode.university ? (
-                    <button
-                      onClick={() => setCommitteeEditMode(prev => ({ ...prev, university: true }))}
-                      disabled={!isAdminMode}
-                      className="px-2.5 py-1 rounded-md text-xs font-semibold border border-blue-300 text-blue-700 hover:bg-blue-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    >
-                      Edit
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        setCommitteeEditMode(prev => ({ ...prev, university: false }));
-                        setCommitteeAddOpen(prev => ({ ...prev, university: false }));
-                        setCommitteeAddSearch(prev => ({ ...prev, university: '' }));
-                        setCommitteeAddSelection(prev => ({ ...prev, university: '' }));
-                      }}
-                      disabled={!isAdminMode}
-                      className="px-2.5 py-1 rounded-md text-xs font-semibold border border-emerald-300 text-emerald-700 hover:bg-emerald-50 transition-colors"
-                    >
-                      Done
-                    </button>
+                  {isFullAdmin && (
+                    <button type="button" onClick={() => openAdmin('committees')} className="btn-secondary !px-2.5 !py-1 !text-xs">Edit in Admin</button>
                   )}
                 </div>
                 {committeeEditMode.university && isAdminMode ? (
@@ -7004,27 +7154,8 @@ export default function DutyRoster() {
               <div className="theme-panel rounded-xl p-4 border border-slate-200">
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-sm font-bold text-slate-900">College Exam Committee</h3>
-                  {!committeeEditMode.college ? (
-                    <button
-                      onClick={() => setCommitteeEditMode(prev => ({ ...prev, college: true }))}
-                      disabled={!isAdminMode}
-                      className="px-2.5 py-1 rounded-md text-xs font-semibold border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    >
-                      Edit
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        setCommitteeEditMode(prev => ({ ...prev, college: false }));
-                        setCommitteeAddOpen(prev => ({ ...prev, college: false }));
-                        setCommitteeAddSearch(prev => ({ ...prev, college: '' }));
-                        setCommitteeAddSelection(prev => ({ ...prev, college: '' }));
-                      }}
-                      disabled={!isAdminMode}
-                      className="px-2.5 py-1 rounded-md text-xs font-semibold border border-emerald-300 text-emerald-700 hover:bg-emerald-50 transition-colors"
-                    >
-                      Done
-                    </button>
+                  {isFullAdmin && (
+                    <button type="button" onClick={() => openAdmin('committees')} className="btn-secondary !px-2.5 !py-1 !text-xs">Edit in Admin</button>
                   )}
                 </div>
                 {committeeEditMode.college && isAdminMode ? (
@@ -7263,10 +7394,10 @@ export default function DutyRoster() {
     <div className="min-h-screen theme-root" data-theme={resolvedTheme}>
       {renderHeader()}
 
-      <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-8">
-        <div className="theme-card rounded-xl shadow-sm p-6 mb-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
-            <div>
+      <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-4 sm:py-8">
+        <div className="theme-card rounded-xl shadow-sm p-6 mb-4 sm:mb-6">
+          <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 sm:gap-4">
+            <div className="col-span-2 lg:col-span-1">
               <label className="block text-sm font-medium text-slate-700 mb-2">Exam Date</label>
               <input
                 type="date"
@@ -7967,11 +8098,11 @@ function ShiftCard({
           return (
           <div key={room.id} className="room-card border-2 rounded-lg p-3 sm:p-4 transition-colors">
             <div className="flex items-start gap-2 sm:gap-3 mb-3 sm:mb-4">
-              <div className={`flex-1 min-w-0 grid grid-cols-2 gap-2 sm:gap-3 ${roomwiseHoursEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
+              <div className={`flex-1 min-w-0 grid gap-2 sm:gap-3 ${roomwiseHoursEnabled ? 'grid-cols-4' : 'grid-cols-3'}`}>
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 mb-1">
                     <DoorOpen size={14} className="text-blue-500" />
-                    Room No.
+                    <span className="sm:hidden">Room</span><span className="hidden sm:inline">Room No.</span>
                   </label>
                   <input
                     type="text"
@@ -7997,7 +8128,7 @@ function ShiftCard({
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 mb-1">
                     <UserCheck size={14} className="text-purple-500" />
-                    Invigilators
+                    <span className="sm:hidden">Invig.</span><span className="hidden sm:inline">Invigilators</span>
                   </label>
                   <input
                     type="text"
@@ -8011,7 +8142,7 @@ function ShiftCard({
                   <div>
                     <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 mb-1">
                       <Clock size={14} className="text-emerald-500" />
-                      <span className="sm:hidden">Hours</span><span className="hidden sm:inline">Room Duty Hours</span>
+                      <span className="sm:hidden">Hrs</span><span className="hidden sm:inline">Room Duty Hours</span>
                     </label>
                     <input
                       type="number"

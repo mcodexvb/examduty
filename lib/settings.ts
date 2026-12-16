@@ -35,6 +35,12 @@ export interface CollegeSettings {
     invigilatorRatePerHour: number;
     supervisorRatePerHour: number;
   };
+  /** Exam committees shown on the About page. Absent = the built-in list. */
+  committees?: {
+    university: { convenor: string; members: string[] };
+    college: { convenor: string; members: string[] };
+    ntsNote: string;
+  };
 }
 
 export const DEFAULT_SETTINGS: CollegeSettings = {
@@ -60,6 +66,18 @@ const num = (v: unknown, fallback: number, min = 0, max = 1e6) => {
 };
 const str = (v: unknown, fallback: string, maxLen = 200) =>
   typeof v === 'string' && v.trim() ? v.trim().slice(0, maxLen) : fallback;
+
+const normalizeCommittee = (c: any) => ({
+  convenor: typeof c?.convenor === 'string' ? c.convenor.trim().slice(0, 200) : '',
+  members: Array.isArray(c?.members)
+    ? Array.from(new Set(c.members.filter((m: unknown) => typeof m === 'string' && m.trim()).map((m: string) => m.trim().slice(0, 120)))).slice(0, 100) as string[]
+    : []
+});
+export const normalizeCommittees = (raw: any) => ({
+  university: normalizeCommittee(raw?.university),
+  college: normalizeCommittee(raw?.college),
+  ntsNote: typeof raw?.ntsNote === 'string' ? raw.ntsNote.trim().slice(0, 300) : ''
+});
 
 /** Fill gaps from defaults and clamp values, so bad input can't break the app. */
 export const normalizeSettings = (raw: unknown): CollegeSettings => {
@@ -103,6 +121,7 @@ export const normalizeSettings = (raw: unknown): CollegeSettings => {
       currency: str(r.remuneration?.currency, d.remuneration.currency, 5),
       invigilatorRatePerHour: num(r.remuneration?.invigilatorRatePerHour, d.remuneration.invigilatorRatePerHour),
       supervisorRatePerHour: num(r.remuneration?.supervisorRatePerHour, d.remuneration.supervisorRatePerHour)
-    }
+    },
+    ...(r.committees && typeof r.committees === 'object' ? { committees: normalizeCommittees(r.committees) } : {})
   };
 };

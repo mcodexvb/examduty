@@ -91,9 +91,13 @@ export default function MyDutiesPage() {
     <div className="min-h-screen bg-slate-50">
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-3xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-lg font-bold text-slate-900 truncate">{data?.college.shortName || ''} Duty Roster</h1>
-            <p className="text-xs text-slate-500 truncate">{session?.email}{session?.roleLabel ? ` · ${session.roleLabel}` : ''}</p>
+          <div className="min-w-0 flex items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.svg" alt="" width={36} height={36} className="h-9 w-9 shrink-0" />
+            <div className="min-w-0">
+            <h1 className="text-lg font-bold text-slate-900 truncate">My exam duties</h1>
+            <p className="text-xs text-slate-500 truncate">{data?.college.name || ''}{session?.email ? ` · ${session.email}` : ''}</p>
+            </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {session && session.role !== 'teacher' && (
