@@ -27,6 +27,8 @@ export interface Faculty {
   dutyRule?: 'never' | 'groupOnly';
   minGroupSize?: number;
   dutyNote?: string;
+  /** YYYY-MM-DD, exact date of birth if known (age is then exact); otherwise birthYear is used. */
+  birthDate?: string;
   /** YYYY-MM-DD, date of joining the college (from the college's NIRF data). */
   joiningDate?: string;
   /** Google account email. Lets this teacher sign in and see their own duties. */

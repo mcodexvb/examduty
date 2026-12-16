@@ -377,7 +377,7 @@ const routes: Record<string, (req: Request, env: Env) => Promise<Response>> = {
     if (!doc.data || typeof doc.data !== 'object') return json({ error: 'No backup found', _version: doc.version }, 404);
     const payload: any = { ...(doc.data as any), _version: doc.version };
     // Each role gets only the faculty fields it needs. Private notes never leave the Admin.
-    if (!can(user!.role, 'editRoster')) payload.faculty = stripFields(payload.faculty, ['birthYear', 'email', 'dutyNote', 'dutyRule', 'minGroupSize']);
+    if (!can(user!.role, 'editRoster')) payload.faculty = stripFields(payload.faculty, ['birthYear', 'birthDate', 'email', 'dutyNote', 'dutyRule', 'minGroupSize']);
     else if (!can(user!.role, 'manageFaculty')) payload.faculty = stripFields(payload.faculty, ['email', 'dutyNote']);
     return json(payload);
   },

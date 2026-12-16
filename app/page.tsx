@@ -23,14 +23,25 @@ const todayISO = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-/** Whole years between a YYYY-MM-DD date and today. */
-const yearsSince = (iso?: string) => {
-  if (!iso) return undefined;
+
+/** Years and months from a YYYY-MM-DD date to `onDate` (default today). Recomputed on every render. */
+const durationSince = (iso?: string, onDate?: string): { years: number; months: number } | undefined => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return undefined;
   const [y, m, d] = iso.split('-').map(Number);
-  const now = new Date();
-  let years = now.getFullYear() - y;
-  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) years -= 1;
-  return years >= 0 ? years : undefined;
+  const ref = onDate ? new Date(`${onDate}T00:00:00`) : new Date();
+  let months = (ref.getFullYear() - y) * 12 + (ref.getMonth() + 1 - m);
+  if (ref.getDate() < d) months -= 1;
+  if (months < 0) return undefined;
+  return { years: Math.floor(months / 12), months: months % 12 };
+};
+const formatDuration = (x: { years: number; months: number }) =>
+  x.years === 0 ? `${x.months} mo` : x.months === 0 ? `${x.years} yrs` : `${x.years} yrs ${x.months} mo`;
+/** Age today: exact from date of birth if known, otherwise approximate from birth year. */
+const ageNow = (f: { birthDate?: string; birthYear?: number }, onDate?: string): { years: number; approx: boolean } | undefined => {
+  const exact = durationSince(f.birthDate, onDate);
+  if (exact) return { years: exact.years, approx: false };
+  if (f.birthYear) return { years: (onDate ? Number(onDate.slice(0, 4)) : new Date().getFullYear()) - f.birthYear, approx: true };
+  return undefined;
 };
 
 /** Faculty types used across the app. */
@@ -881,6 +892,7 @@ export default function DutyRoster() {
     gender: '' as '' | 'Male' | 'Female',
     facultyShift: '' as '' | 'Morning' | 'Day',
     birthYear: '',
+    birthDate: '',
     joiningDate: '',
     email: ''
   });
@@ -1673,7 +1685,7 @@ export default function DutyRoster() {
       if (sortBy === 'fid') result = byText(a.fid || '', b.fid || '');
       if (sortBy === 'shift') result = byText(getFacultyShiftLabel(a) || '', getFacultyShiftLabel(b) || '');
       if (sortBy === 'dutyCount') result = byNumber(a.dutyCount || 0, b.dutyCount || 0);
-      if (sortBy === 'age') result = byNumber(b.birthYear || 9999, a.birthYear || 9999);
+      if (sortBy === 'age') result = byText(b.birthDate || (b.birthYear ? `${b.birthYear}-07-01` : '9999'), a.birthDate || (a.birthYear ? `${a.birthYear}-07-01` : '9999'));
       if (sortBy === 'joining') result = byText(a.joiningDate || '9999', b.joiningDate || '9999');
       if (result === 0) result = byText(a.name, b.name);
       return result * direction;
@@ -2466,9 +2478,9 @@ export default function DutyRoster() {
       rules: settings.rules,
       floorOf: (roomNo) => getRoomInfo(roomNo)?.floor,
       ageOf: (name) => {
-        const by = facultyByName.get(name)?.birthYear;
-        const year = parseInt(selectedDate.slice(0, 4), 10);
-        return by && year ? year - by : undefined;
+        // Age on the exam date: exact from date of birth when known, else from birth year.
+        const f = facultyByName.get(name);
+        return f ? ageNow(f, selectedDate)?.years : undefined;
       }
     });
     setSmartUndo({ rooms1: roomsState1, rooms2: roomsState2, super1, super2 });
@@ -3055,6 +3067,7 @@ export default function DutyRoster() {
       facultyShift: getFacultyShiftLabel(selectedFaculty),
       birthYear: selectedFaculty.birthYear ? String(selectedFaculty.birthYear) : '',
       joiningDate: selectedFaculty.joiningDate || '',
+      birthDate: selectedFaculty.birthDate || '',
       email: selectedFaculty.email || ''
     });
     setUnavailableDateInput('');
@@ -3083,6 +3096,8 @@ export default function DutyRoster() {
       facultyShift: facultyEdit.facultyShift || undefined,
       birthYear: /^(19|20)\d{2}$/.test(facultyEdit.birthYear.trim()) ? parseInt(facultyEdit.birthYear.trim(), 10) : undefined,
       joiningDate: /^\d{4}-\d{2}-\d{2}$/.test(facultyEdit.joiningDate) ? facultyEdit.joiningDate : undefined,
+      birthDate: /^\d{4}-\d{2}-\d{2}$/.test(facultyEdit.birthDate) ? facultyEdit.birthDate : undefined,
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(facultyEdit.birthDate) ? { birthYear: Number(facultyEdit.birthDate.slice(0, 4)) } : {}),
       email: facultyEdit.email.trim().toLowerCase() || undefined
     });
     if (!updated) {
@@ -4575,6 +4590,8 @@ export default function DutyRoster() {
         if (Number.isFinite(Number(item?.birthYear)) && Number(item.birthYear) > 1900) next.birthYear = Number(item.birthYear);
         const joining = isoDate(item?.joiningDate ?? item?.dateOfJoining ?? item?.doj);
         if (joining) next.joiningDate = joining;
+        const dob = isoDate(item?.birthDate ?? item?.dateOfBirth ?? item?.dob);
+        if (dob) { next.birthDate = dob; next.birthYear = Number(dob.slice(0, 4)); }
         if (typeof item?.email === 'string' && item.email.includes('@')) next.email = item.email.trim().toLowerCase();
         if (typeof item?.dutyExempt === 'boolean') next.dutyExempt = item.dutyExempt;
         if (item?.dutyRule === 'never' || item?.dutyRule === 'groupOnly') next.dutyRule = item.dutyRule;
@@ -6024,13 +6041,12 @@ export default function DutyRoster() {
         <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-6 py-6">
           {(() => {
             const showAge = allFaculty.some(f => f.birthYear);
-            const thisYear = new Date().getFullYear();
             const typeCounts = new Map<string, number>();
             allFaculty.filter(f => !isRetiredNow(f)).forEach(f => typeCounts.set(facultyTypeOf(f), (typeCounts.get(facultyTypeOf(f)) || 0) + 1));
             const typeTabs = ['all', ...FACULTY_TYPES, ...(typeCounts.get('Other') ? ['Other'] : [])];
             const typeTone = (t: string) => t === 'Associate Professor' ? 'tone-violet' : t === 'Assistant Professor' ? 'tone-blue' : t === 'SACT-I' ? 'tone-emerald' : t === 'SACT-II' ? 'tone-cyan' : 'tone-slate';
             const fmtDate = (iso?: string) => iso ? formatISODateLocal(iso, 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-            const ageOf = (f: Faculty) => (f.birthYear ? thisYear - f.birthYear : undefined);
+            const ageOf = (f: Faculty) => { const a = ageNow(f); return a ? `${a.approx ? '≈' : ''}${a.years}` : undefined; };
             const initialsOf = (name: string) => name.replace(/^(dr|prof)\.?\s+/i, '').split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase();
             const statusBadges = (f: Faculty) => (
               <>
@@ -6153,7 +6169,7 @@ export default function DutyRoster() {
                             </thead>
                             <tbody>
                               {sortedDirectoryFaculty.map(f => {
-                                const service = yearsSince(f.joiningDate);
+                                const service = durationSince(f.joiningDate);
                                 return (
                                   <tr key={f.id} onClick={() => setSelectedFaculty(f)} className={`cursor-pointer ${isRetiredNow(f) ? 'opacity-60' : ''}`}>
                                     <td>
@@ -6173,7 +6189,7 @@ export default function DutyRoster() {
                                     {showAge && <td className="text-right tabular-nums text-slate-700">{ageOf(f) ?? '—'}</td>}
                                     <td className="whitespace-nowrap">
                                       <div className="text-slate-700">{fmtDate(f.joiningDate)}</div>
-                                      {service !== undefined && <div className="text-xs text-slate-500">{service} yr{service === 1 ? '' : 's'} of service</div>}
+                                      {service && <div className="text-xs text-slate-500">{formatDuration(service)} of service</div>}
                                     </td>
                                     <td className="text-right tabular-nums font-semibold text-slate-900">{f.dutyCount || 0}</td>
                                     <td className="text-slate-600 text-xs">{f.fid || '—'}</td>
@@ -6187,7 +6203,7 @@ export default function DutyRoster() {
                     )}
                     <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 ${directoryView === 'table' ? 'md:hidden' : ''}`}>
                       {sortedDirectoryFaculty.map(f => {
-                        const service = yearsSince(f.joiningDate);
+                        const service = durationSince(f.joiningDate);
                         return (
                           <button type="button" key={f.id} onClick={() => setSelectedFaculty(f)}
                             className={`theme-card faculty-card rounded-xl p-4 text-left w-full ${isRetiredNow(f) ? 'opacity-60' : ''}`}>
@@ -6210,7 +6226,7 @@ export default function DutyRoster() {
                             </div>
                             <dl className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-200 text-xs">
                               <div><dt className="text-slate-500">Joined</dt><dd className="text-slate-800 font-medium">{f.joiningDate ? formatISODateLocal(f.joiningDate, 'en-GB', { month: 'short', year: 'numeric' }) : '—'}</dd></div>
-                              <div><dt className="text-slate-500">Service</dt><dd className="text-slate-800 font-medium">{service !== undefined ? `${service} yrs` : '—'}</dd></div>
+                              <div><dt className="text-slate-500">Service</dt><dd className="text-slate-800 font-medium">{service ? formatDuration(service) : '—'}</dd></div>
                               {showAge
                                 ? <div><dt className="text-slate-500">Age</dt><dd className="text-slate-800 font-medium">{ageOf(f) ?? '—'}</dd></div>
                                 : <div><dt className="text-slate-500">FID</dt><dd className="text-slate-800 font-medium truncate">{f.fid || '—'}</dd></div>}
@@ -6451,7 +6467,7 @@ export default function DutyRoster() {
               setIsEditingFaculty(false);
             }}
           >
-            <div className="theme-card w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="theme-card w-full sm:max-w-2xl rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto overflow-x-hidden overscroll-contain" onClick={(e) => e.stopPropagation()}>
               <div className="sticky top-0 z-10 theme-card border-x-0 border-t-0 rounded-t-2xl px-5 sm:px-6 py-4 border-b border-slate-200">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
@@ -6482,24 +6498,30 @@ export default function DutyRoster() {
                     </button>
                   </div>
                 </div>
-                {!isEditingFaculty && (
-                  <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4">
-                    {[
-                      ['Duties', String(selectedFaculty.dutyCount || 0)],
-                      ['Joined', selectedFaculty.joiningDate ? formatISODateLocal(selectedFaculty.joiningDate, 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'],
-                      ['Service', yearsSince(selectedFaculty.joiningDate) !== undefined ? `${yearsSince(selectedFaculty.joiningDate)} years` : '—'],
-                      ['Age', selectedFaculty.birthYear ? `about ${new Date().getFullYear() - selectedFaculty.birthYear}` : '—']
-                    ].map(([k, v]) => (
-                      <div key={k} className="theme-panel rounded-lg px-3 py-2">
-                        <dt className="text-[11px] text-slate-500">{k}</dt>
-                        <dd className="text-sm font-semibold text-slate-900">{v}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
               </div>
 
               <div className="p-5 sm:p-6 space-y-6">
+                {!isEditingFaculty && (() => {
+                  const age = ageNow(selectedFaculty);
+                  const service = durationSince(selectedFaculty.joiningDate);
+                  return (
+                    <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        ['Duties', String(selectedFaculty.dutyCount || 0), 'saved rosters'],
+                        ['Joined', selectedFaculty.joiningDate ? formatISODateLocal(selectedFaculty.joiningDate, 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—', ''],
+                        ['Service', service ? formatDuration(service) : '—', service ? 'as of today' : ''],
+                        ['Age', age ? `${age.approx ? '≈ ' : ''}${age.years} yrs` : '—', age ? (age.approx ? 'from birth year' : 'as of today') : '']
+                      ].map(([k, v, sub]) => (
+                        <div key={k} className="theme-panel rounded-lg px-3 py-2 min-w-0">
+                          <dt className="text-[11px] text-slate-500">{k}</dt>
+                          <dd className="text-sm font-semibold text-slate-900 truncate">{v}</dd>
+                          {sub && <dd className="text-[10px] text-slate-400">{sub}</dd>}
+                        </div>
+                      ))}
+                    </dl>
+                  );
+                })()}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-slate-600 text-sm font-medium">
@@ -6636,6 +6658,15 @@ export default function DutyRoster() {
                           className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                         />
                         <div className="text-[11px] text-slate-500 mt-1">Keeps senior teachers on lower floors in Smart Fill.</div>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-1">Date of birth (optional, for exact age)</label>
+                        <input
+                          type="date"
+                          value={facultyEdit.birthDate}
+                          onChange={(e) => setFacultyEdit(v => ({ ...v, birthDate: e.target.value }))}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                        />
                       </div>
                       <div>
                         <label className="block text-xs text-slate-600 mb-1">Date of joining</label>
@@ -6882,7 +6913,8 @@ export default function DutyRoster() {
                   );
                 })()}
 
-                {!isEditingFaculty && isAdminMode && (() => {
+                {!isEditingFaculty && can(userRole, 'dontPairs') && (() => {
+                  const canEditPairs = can(userRole, 'manageDontPairs');
                   const partnerIds = avoidPairs
                     .map(p => (p.a === selectedFaculty.id ? p.b : p.b === selectedFaculty.id ? p.a : ''))
                     .filter(Boolean);
@@ -6896,7 +6928,7 @@ export default function DutyRoster() {
                         Don&apos;t pair (same room) with
                       </div>
                       <div className="text-xs text-slate-500 mb-3">
-                        Admin and Exam in-charge only. Stored encrypted on the server; never shown to other roles or printed.
+                        Confidential: seen only by the Admin, Exam in-charge and Exam Committee; never printed.{canEditPairs ? '' : ' Only the Admin can change it.'}
                       </div>
                       <div className="flex flex-wrap gap-2 mb-3">
                         {partnerIds.length === 0 ? (
@@ -6905,23 +6937,25 @@ export default function DutyRoster() {
                           partnerIds.map(id => (
                             <span key={`avoid-${id}`} className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-rose-100 text-rose-800 text-xs font-medium">
                               {facultyById.get(id)?.name || id}
-                              <button
-                                type="button"
-                                onClick={() => removeAvoidPair(selectedFaculty.id, id)}
-                                className="text-rose-700 hover:text-rose-900"
-                                aria-label="Remove"
-                              >
-                                <X size={12} />
-                              </button>
+                              {canEditPairs && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeAvoidPair(selectedFaculty.id, id)}
+                                  className="text-rose-700 hover:text-rose-900"
+                                  aria-label="Remove"
+                                >
+                                  <X size={12} />
+                                </button>
+                              )}
                             </span>
                           ))
                         )}
                       </div>
-                      <div className="flex gap-2">
+                      {canEditPairs && <div className="flex gap-2 min-w-0">
                         <select
                           value={avoidPairAddId}
                           onChange={(e) => setAvoidPairAddId(e.target.value)}
-                          className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                          className="flex-1 min-w-0 w-0 px-3 py-2 border border-slate-300 rounded-lg text-sm truncate"
                         >
                           <option value="">Choose a colleague…</option>
                           {candidates.map(f => (
@@ -6935,11 +6969,11 @@ export default function DutyRoster() {
                             addAvoidPair(selectedFaculty.id, avoidPairAddId);
                             setAvoidPairAddId('');
                           }}
-                          className="px-3 py-2 rounded-lg bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-blue-700 text-sm font-medium"
+                          className="shrink-0 px-3 py-2 rounded-lg bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-blue-700 text-sm font-medium"
                         >
                           Add
                         </button>
-                      </div>
+                      </div>}
                     </div>
                   );
                 })()}
