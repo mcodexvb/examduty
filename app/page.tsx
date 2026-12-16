@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Calendar, Users, Printer, Trash2, Plus, Search, Filter, X, ChevronDown, Clock, Building2, UserCircle2, User, AlertCircle, ClipboardList, DoorOpen, UserCheck, GripVertical, History, LayoutDashboard, TrendingUp, Share2, Copy, Check, Info, Shield, ArrowLeftRight, Upload, Download, FileUp } from 'lucide-react';
+import { Calendar, Users, Printer, Trash2, Plus, Search, Filter, X, ChevronDown, Clock, Building2, UserCircle2, User, AlertCircle, ClipboardList, DoorOpen, UserCheck, GripVertical, History, LayoutDashboard, TrendingUp, Share2, Copy, Check, Info, Shield, ArrowLeftRight, Upload, Download, FileUp, Repeat, CalendarOff, ArrowUpNarrowWide, ArrowDownWideNarrow } from 'lucide-react';
 import { getRoomInfo, formatFloor, setActiveRooms } from '@/lib/rooms';
 import { CollegeSettings, DEFAULT_SETTINGS, normalizeSettings } from '@/lib/settings';
 import { getLocalSettings, saveLocalSettings } from '@/lib/settings-local';
@@ -6941,14 +6941,23 @@ export default function DutyRoster() {
 
           <div className="space-y-6">
             <div className="theme-card rounded-xl shadow-sm p-4 sm:p-6 lg:sticky lg:top-24 lg:flex lg:flex-col lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto [&>*]:shrink-0">
-              <div className="mb-4 flex items-center justify-between gap-2">
-                <h2 className="font-bold text-slate-900 flex items-center gap-2">
-                  <Users size={20} />
-                  Available Faculty ({visibleAvailableFaculty.length})
-                </h2>
+              <div className="mb-3 flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-bold text-slate-900 flex items-center gap-2">
+                    <Users size={20} />
+                    Available Faculty ({visibleAvailableFaculty.length})
+                  </h2>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    {formatISODateLocal(selectedDate, 'en-GB', { weekday: 'short', month: 'short', day: 'numeric' })}
+                  </div>
+                </div>
                 <button
                   onClick={() => setAvailableSearchOpen(v => !v)}
-                  className="inline-flex items-center justify-center p-2 rounded-lg border border-slate-300 text-slate-600 hover:text-blue-700 hover:border-blue-300 hover:bg-blue-50 transition-colors"
+                  className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors ${
+                    availableSearchOpen
+                      ? 'border-blue-300 text-blue-700 bg-blue-50'
+                      : 'border-slate-300 text-slate-600 hover:text-blue-700 hover:border-blue-300 hover:bg-blue-50'
+                  }`}
                   title="Search available faculty"
                   aria-label="Search available faculty"
                 >
@@ -6959,103 +6968,93 @@ export default function DutyRoster() {
                 <div className="mb-3">
                   <input
                     type="text"
+                    autoFocus
                     value={availableSearchTerm}
                     onChange={(e) => setAvailableSearchTerm(e.target.value)}
-                    placeholder="Search by name, department, designation, ID..."
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                    placeholder="Search name, department, ID..."
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                   />
                 </div>
               )}
-              
-              <div className="text-sm text-slate-600 mb-4">
-                Faculty available on {formatISODateLocal(selectedDate, 'en-GB', { weekday: 'long', month: 'short', day: 'numeric' })}
-              </div>
 
-              <div className="flex items-center justify-between mb-3">
-                <label className="text-xs font-medium text-slate-600">Allow repeat duty</label>
+              {/* Compact option chips */}
+              <div className="flex flex-wrap gap-1.5 mb-2">
                 <button
+                  type="button"
                   onClick={() => setAllowRepeatDuty(v => !v)}
-                  className={`text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
+                  aria-pressed={allowRepeatDuty}
+                  title="Allow the same teacher in more than one slot on this date"
+                  className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
                     allowRepeatDuty
-                      ? 'bg-slate-100 text-slate-700 border-slate-300'
-                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-transparent text-slate-600 border-slate-300 hover:border-blue-300'
                   }`}
                 >
-                  {allowRepeatDuty ? 'Enabled' : 'Disabled'}
+                  {allowRepeatDuty ? <Check size={12} /> : <Repeat size={12} />}
+                  Repeat duty
                 </button>
-              </div>
-
-              <div className="flex items-center justify-between mb-3">
-                <div>
-                  <label className="text-xs font-medium text-slate-600">Show all faculty</label>
-                  <div className="text-[11px] text-slate-500">Ignore FID days (recess / Sunday duty)</div>
-                </div>
                 <button
+                  type="button"
                   onClick={() => setShowAllFaculty(v => !v)}
-                  className={`text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
+                  aria-pressed={showAllFaculty}
+                  title="Show all faculty, ignoring FID days (recess / Sunday duty)"
+                  className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
                     showAllFaculty
-                      ? 'bg-blue-100 text-blue-800 border-blue-200'
-                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-transparent text-slate-600 border-slate-300 hover:border-blue-300'
                   }`}
                 >
-                  {showAllFaculty ? 'Enabled' : 'Disabled'}
+                  {showAllFaculty ? <Check size={12} /> : <CalendarOff size={12} />}
+                  Ignore FID
                 </button>
-              </div>
-
-              {!isCompactScreen && (
-                <div className="flex items-center justify-between mb-3">
-                  <label className="text-xs font-medium text-slate-600">Assignment mode</label>
-                  <div className="inline-flex rounded-full border border-slate-300 bg-slate-100 p-0.5">
+                {!isCompactScreen && (
+                  <div className="inline-flex rounded-full border border-slate-300 p-0.5 ml-auto" role="group" aria-label="Assignment mode">
                     <button
                       onClick={() => setAssignmentMode('dragdrop')}
-                      className={`text-xs font-semibold px-2.5 py-1 rounded-full transition-colors ${
-                        assignmentMode === 'dragdrop'
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'text-slate-600'
+                      title="Drag faculty cards onto slots"
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${
+                        assignmentMode === 'dragdrop' ? 'bg-blue-600 text-white' : 'text-slate-600'
                       }`}
                     >
-                      Drag &amp; Drop
+                      Drag
                     </button>
                     <button
                       onClick={() => setAssignmentMode('dropdown')}
-                      className={`text-xs font-semibold px-2.5 py-1 rounded-full transition-colors ${
-                        assignmentMode === 'dropdown'
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'text-slate-600'
+                      title="Pick faculty from a dropdown in each slot"
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-full transition-colors ${
+                        assignmentMode === 'dropdown' ? 'bg-blue-600 text-white' : 'text-slate-600'
                       }`}
                     >
-                      Dropdown
+                      List
                     </button>
                   </div>
-                </div>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Sort by</label>
-                  <select
-                    value={availableSortBy}
-                    onChange={(e) => setAvailableSortBy(e.target.value as FacultySortBy)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  >
-                    <option value="name">Name</option>
-                    <option value="department">Department</option>
-                    <option value="designation">Designation</option>
-                    <option value="dutyCount">Duty Count</option>
-                    <option value="fid">FID</option>
-                    <option value="shift">Shift</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Order</label>
-                  <select
-                    value={availableSortOrder}
-                    onChange={(e) => setAvailableSortOrder(e.target.value as SortOrder)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  >
-                    <option value="asc">Ascending</option>
-                    <option value="desc">Descending</option>
-                  </select>
-                </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 mb-3">
+                <label htmlFor="available-sort" className="text-xs font-medium text-slate-500 shrink-0">Sort</label>
+                <select
+                  id="available-sort"
+                  value={availableSortBy}
+                  onChange={(e) => setAvailableSortBy(e.target.value as FacultySortBy)}
+                  className="flex-1 min-w-0 px-2 py-1 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                >
+                  <option value="name">Name</option>
+                  <option value="department">Department</option>
+                  <option value="designation">Designation</option>
+                  <option value="dutyCount">Duty count</option>
+                  <option value="fid">FID</option>
+                  <option value="shift">Shift</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setAvailableSortOrder(availableSortOrder === 'asc' ? 'desc' : 'asc')}
+                  title={availableSortOrder === 'asc' ? 'Ascending (click for descending)' : 'Descending (click for ascending)'}
+                  aria-label={availableSortOrder === 'asc' ? 'Sort ascending' : 'Sort descending'}
+                  className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-300 text-slate-600 hover:text-blue-700 hover:border-blue-300"
+                >
+                  {availableSortOrder === 'asc' ? <ArrowUpNarrowWide size={16} /> : <ArrowDownWideNarrow size={16} />}
+                </button>
               </div>
 
               {isCompactScreen && (
