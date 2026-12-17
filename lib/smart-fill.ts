@@ -8,6 +8,7 @@
 //   strong – never two people from the Don't-pair list in one room (used only as an
 //            emergency when nobody else is left, and then reported)
 //   strong – at least one female invigilator per room when possible
+//   strong – at least one non-SACT teacher per room when possible (no all-SACT rooms)
 //   medium – Morning-shift faculty are kept out of Shift 2
 //   medium – senior teachers are kept on the ground / first floor (see floorPenalty)
 //   main   – fairness: people with fewer past duties go first
@@ -47,6 +48,7 @@ export interface SmartFillReport {
   supervisorsFilled: number;
   emergencyPairs: { shift: 1 | 2; roomNo: string; a: string; b: string }[];
   roomsWithoutFemale: { shift: 1 | 2; roomNo: string }[];
+  roomsAllSact: { shift: 1 | 2; roomNo: string }[];
   morningInShift2: string[];
   seniorsUpstairs: { name: string; age: number; roomNo: string; floor: number }[];
   backToBack: string[];                   // also on duty on the previous exam day (no one else was free)
@@ -69,15 +71,20 @@ export interface SmartFillResult {
  */
 export interface SmartFillRules {
   femalePerRoom: boolean;
+  regularPerRoom?: boolean;
   morningOutOfShift2: boolean;
   seniorFloors: { enabled: boolean; mildAge: number; seniorAge: number; strictAge: number };
 }
 
 export const DEFAULT_RULES: SmartFillRules = {
   femalePerRoom: true,
+  regularPerRoom: true,
   morningOutOfShift2: true,
   seniorFloors: { enabled: true, mildAge: 50, seniorAge: 55, strictAge: 58 }
 };
+
+/** SACT-I / SACT-II (State Aided College Teachers), however the designation is spelt. */
+export const isSact = (f: { designation?: string }) => /^\s*sact\b/i.test(f.designation || '');
 
 export const floorPenalty = (
   age: number | undefined,
@@ -131,7 +138,7 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
   const byName = new Map(input.candidates.map(f => [f.name, f]));
   const report: SmartFillReport = {
     filled: 0, unfilled: 0, supervisorsFilled: 0,
-    emergencyPairs: [], roomsWithoutFemale: [], morningInShift2: [], seniorsUpstairs: [], backToBack: []
+    emergencyPairs: [], roomsWithoutFemale: [], roomsAllSact: [], morningInShift2: [], seniorsUpstairs: [], backToBack: []
   };
   // Worth about one and a half duties: the rested go first unless the load gap is bigger.
   const REST_PENALTY = 15;
@@ -213,8 +220,11 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
       room.slots.forEach((slot, si) => {
         if (slot.facultyName) return;
         const occupants = room.slots.map(x => x.facultyName).filter((n): n is string => Boolean(n));
-        const needFemale = rules.femalePerRoom && room.slots.slice(si + 1).every(x => x.facultyName)
+        const lastFreeSlot = room.slots.slice(si + 1).every(x => x.facultyName);
+        const needFemale = rules.femalePerRoom && lastFreeSlot
           && !occupants.some(n => byName.get(n)?.gender === 'Female');
+        const needRegular = rules.regularPerRoom !== false && lastFreeSlot
+          && !occupants.some(n => { const o = byName.get(n); return o && !isSact(o); });
         let best: Faculty | null = null;
         let bestScore = Infinity;
         input.candidates.forEach(f => {
@@ -224,6 +234,7 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
           let score = load(f.name) * 10 + restPenalty(f.name) + rand() * jitterSpan;
           if (occupants.some(o => input.isAvoidPair(o, f.name))) score += 100000;
           if (needFemale && f.gender !== 'Female') score += 1000;
+          if (needRegular && isSact(f)) score += 1000;
           if (rules.morningOutOfShift2 && s === 2 && f.facultyShift === 'Morning') score += 40;
           score += floorPenalty(input.ageOf ? input.ageOf(f.name) : undefined, roomFloor, rules.seniorFloors);
           const aff = occupants.reduce((sum, o) => sum + (input.affinity.get(pairKey(o, f.name)) || 0), 0);
@@ -248,6 +259,9 @@ export const runSmartFill = (input: SmartFillInput): SmartFillResult => {
       const names = room.slots.map(x => x.facultyName).filter((n): n is string => Boolean(n));
       if (rules.femalePerRoom && names.length > 0 && byName.size > 0 && !names.some(n => byName.get(n)?.gender === 'Female')) {
         report.roomsWithoutFemale.push({ shift: s, roomNo: room.roomNo });
+      }
+      if (rules.regularPerRoom !== false && names.length > 0 && names.every(n => { const o = byName.get(n); return o && isSact(o); })) {
+        report.roomsAllSact.push({ shift: s, roomNo: room.roomNo });
       }
     });
   });

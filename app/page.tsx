@@ -3956,6 +3956,12 @@ export default function DutyRoster() {
                 <span className="block text-xs text-slate-500 mt-0.5">Smart Fill follows it; a warning shows when a room has only male invigilators.</span></span>
             </label>
             <label className="theme-panel rounded-xl p-4 flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-blue-600" checked={d.rules.regularPerRoom}
+                onChange={e => setD(p => ({ ...p, rules: { ...p.rules, regularPerRoom: e.target.checked } }))} />
+              <span><span className="font-medium">No all-SACT rooms</span>
+                <span className="block text-xs text-slate-500 mt-0.5">At least one Assistant or Associate Professor (not SACT-I/II) in every room. Smart Fill follows it; a warning shows when a room has only SACT teachers.</span></span>
+            </label>
+            <label className="theme-panel rounded-xl p-4 flex items-start gap-3 cursor-pointer">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-blue-600" checked={d.rules.morningOutOfShift2}
                 onChange={e => setD(p => ({ ...p, rules: { ...p.rules, morningOutOfShift2: e.target.checked } }))} />
               <span className="font-medium">Keep Morning-section teachers out of Shift 2</span>
@@ -7633,7 +7639,8 @@ export default function DutyRoster() {
                 { on: true, kind: 'must', label: 'One duty per shift', hint: allowRepeatDuty ? 'Repeat duty is on, so one person may do both shifts.' : 'And one per day, unless Repeat duty is switched on.' },
                 { on: specialCount > 0, kind: 'must', label: 'Special arrangements', hint: specialCount ? `${specialCount} teacher(s): “not for duty” or “rooms of 4+ only”, never supervisor.` : 'None set.' },
                 { on: can(userRole, 'dontPairs') && avoidPairs.length > 0, kind: 'must', label: 'Don’t-pair list', hint: avoidPairs.length ? `${avoidPairs.length} pair(s) kept apart; only broken if no one else is free, and reported.` : 'No pairs set.' },
-                { on: r.femalePerRoom, kind: 'must', label: 'A female invigilator in every room', hint: 'Reported if no woman is free for a room.' },
+                { on: r.femalePerRoom, kind: 'must', label: 'A female invigilator in every room', hint: 'No all-male rooms; reported if no woman is free.' },
+                { on: r.regularPerRoom, kind: 'must', label: 'No all-SACT rooms', hint: 'At least one Assistant or Associate Professor in every room.' },
                 { on: true, kind: 'prefer', label: 'Fewest duties first', hint: 'Fairness across the whole session; ties are shuffled.' },
                 { on: true, kind: 'prefer', label: 'Rest after the previous exam day', hint: 'Those on duty last exam day go after those who were not.' },
                 { on: r.seniorFloors.enabled, kind: 'prefer', label: `Seniors (${r.seniorFloors.seniorAge}+) on ground/1st floor`, hint: `Upper floors are filled first with younger staff; ${r.seniorFloors.strictAge}+ almost never go up.` },
@@ -7696,10 +7703,11 @@ export default function DutyRoster() {
                         <div className="text-rose-700">Don’t pair shares a room (no one else free): {smartReport.emergencyPairs.map(p => `Shift ${p.shift} Room ${p.roomNo}: ${p.a} & ${p.b}`).join('; ')}</div>
                       )}
                       {smartReport.roomsWithoutFemale.length > 0 && <div className="text-amber-700">No female teacher free for: {smartReport.roomsWithoutFemale.map(x => `Shift ${x.shift} Room ${x.roomNo}`).join(', ')}</div>}
+                      {(smartReport.roomsAllSact || []).length > 0 && <div className="text-amber-700">Only SACT teachers free for: {smartReport.roomsAllSact.map(x => `Shift ${x.shift} Room ${x.roomNo}`).join(', ')}</div>}
                       {smartReport.seniorsUpstairs.length > 0 && <div className="text-amber-700">Senior teachers above the first floor: {smartReport.seniorsUpstairs.map(x => `${x.name} – Room ${x.roomNo}, ${formatFloor(x.floor)}`).join('; ')}</div>}
                       {smartReport.morningInShift2.length > 0 && <div className="text-amber-700">Morning teachers in Shift 2: {smartReport.morningInShift2.join(', ')}</div>}
                       {(smartReport.backToBack || []).length > 0 && <div className="text-slate-600">Also on duty last exam day (no one else free): {smartReport.backToBack.join(', ')}</div>}
-                      {!smartReport.unfilled && !smartReport.emergencyPairs.length && !smartReport.roomsWithoutFemale.length && !smartReport.seniorsUpstairs.length && !smartReport.morningInShift2.length && (
+                      {!smartReport.unfilled && !smartReport.emergencyPairs.length && !smartReport.roomsWithoutFemale.length && !(smartReport.roomsAllSact || []).length && !smartReport.seniorsUpstairs.length && !smartReport.morningInShift2.length && (
                         <div className="text-slate-600">All rules met.</div>
                       )}
                     </div>
@@ -8253,6 +8261,11 @@ function ShiftCard({
           const roomInfo = getRoomInfo(room.roomNo);
           const studentCount = parseInt(room.students || '0', 10) || 0;
           const overCapacity = Boolean(roomInfo && studentCount > roomInfo.capacity);
+          const allRoomInvigilatorsSact =
+            settings.rules.regularPerRoom &&
+            room.slots.length > 0 &&
+            roomAssignedFaculty.length === room.slots.length &&
+            roomAssignedFaculty.every(f => /^\s*sact\b/i.test(f.designation || ''));
           const allRoomInvigilatorsMale =
             settings.rules.femalePerRoom &&
             room.slots.length > 0 &&
@@ -8338,6 +8351,12 @@ function ShiftCard({
               <div className="duty-warning mb-4 flex items-center gap-2 text-xs rounded-md px-3 py-2">
                 <AlertCircle size={13} />
                 All invigilators in this room are male. Please assign at least one female teacher.
+              </div>
+            )}
+            {allRoomInvigilatorsSact && (
+              <div className="duty-warning mb-4 flex items-center gap-2 text-xs rounded-md px-3 py-2">
+                <AlertCircle size={13} />
+                All invigilators in this room are SACT. Please include an Assistant or Associate Professor.
               </div>
             )}
 

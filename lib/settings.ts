@@ -17,6 +17,8 @@ export interface CollegeSettings {
   };
   rules: {
     femalePerRoom: boolean;
+    /** At least one teacher who is not SACT (e.g. Assistant/Associate Professor) in every room. */
+    regularPerRoom: boolean;
     morningOutOfShift2: boolean;
     seniorFloors: {
       enabled: boolean;
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: CollegeSettings = {
   },
   rules: {
     femalePerRoom: true,
+    regularPerRoom: true,
     morningOutOfShift2: true,
     seniorFloors: { enabled: true, mildAge: 50, seniorAge: 55, strictAge: 58 },
     // From VIC's saved rosters: about 1 invigilator per 20 students, at least 2 per room.
@@ -106,6 +109,7 @@ export const normalizeSettings = (raw: unknown): CollegeSettings => {
     },
     rules: {
       femalePerRoom: typeof r.rules?.femalePerRoom === 'boolean' ? r.rules.femalePerRoom : d.rules.femalePerRoom,
+      regularPerRoom: typeof r.rules?.regularPerRoom === 'boolean' ? r.rules.regularPerRoom : d.rules.regularPerRoom,
       morningOutOfShift2: typeof r.rules?.morningOutOfShift2 === 'boolean' ? r.rules.morningOutOfShift2 : d.rules.morningOutOfShift2,
       seniorFloors: {
         enabled: typeof r.rules?.seniorFloors?.enabled === 'boolean' ? r.rules.seniorFloors.enabled : d.rules.seniorFloors.enabled,
