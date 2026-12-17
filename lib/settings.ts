@@ -67,10 +67,12 @@ const num = (v: unknown, fallback: number, min = 0, max = 1e6) => {
 const str = (v: unknown, fallback: string, maxLen = 200) =>
   typeof v === 'string' && v.trim() ? v.trim().slice(0, maxLen) : fallback;
 
+// Names are stored without titles (Dr., Sri, Smt., Prof. …).
+const noTitle = (name: string) => name.trim().replace(/\s+/g, ' ').replace(/^(?:(?:dr|prof|professor|mr|mrs|ms|miss|smt|sri|shri|shrimati)\.?\s+)+/i, '');
 const normalizeCommittee = (c: any) => ({
-  convenor: typeof c?.convenor === 'string' ? c.convenor.trim().slice(0, 200) : '',
+  convenor: typeof c?.convenor === 'string' ? noTitle(c.convenor).slice(0, 200) : '',
   members: Array.isArray(c?.members)
-    ? Array.from(new Set(c.members.filter((m: unknown) => typeof m === 'string' && m.trim()).map((m: string) => m.trim().slice(0, 120)))).slice(0, 100) as string[]
+    ? Array.from(new Set(c.members.filter((m: unknown) => typeof m === 'string' && m.trim()).map((m: string) => noTitle(m).slice(0, 120)))).slice(0, 100) as string[]
     : []
 });
 export const normalizeCommittees = (raw: any) => ({

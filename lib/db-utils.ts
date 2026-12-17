@@ -64,6 +64,23 @@ export const saveDutyAssignment = (assignment: DutyAssignment): void => {
   localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify(existing));
 };
 
+/** Saved rosters store names, so a rename must be carried into every one. Returns how many places changed. */
+export const renameInDutyAssignments = (oldName: string, newName: string): number => {
+  if (!oldName || !newName || oldName === newName) return 0;
+  let changed = 0;
+  const fix = (shift: any) => {
+    if (!shift) return;
+    if (shift.supervisor === oldName) { shift.supervisor = newName; changed += 1; }
+    (shift.rooms || []).forEach((r: any) => (r.slots || []).forEach((sl: any) => {
+      if (sl.facultyName === oldName) { sl.facultyName = newName; changed += 1; }
+    }));
+  };
+  const all = getAllDutyAssignments();
+  all.forEach((a: any) => { fix(a.shift1); fix(a.shift2); });
+  if (changed) localStorage.setItem(STORAGE_KEYS.DUTIES, JSON.stringify(all));
+  return changed;
+};
+
 export const getDutyAssignmentByDate = (date: string): DutyAssignment | null => {
   const all = getAllDutyAssignments();
   return all.find(d => d.date === date) || null;

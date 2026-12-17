@@ -9,7 +9,7 @@ import { can, Role, ROLES, ROLE_LABELS, AppUser } from '@/lib/roles';
 import { runSmartFill, buildAffinity, SmartFillReport } from '@/lib/smart-fill';
 import { parseRoomPlan, parseSimpleRooms, suggestInvigilators, simpleRoomsTemplateCsv, PlannedRoom, ShiftPlan } from '@/lib/room-plan';
 import { Faculty, Room, InvigilatorSlot, DragItem, DutyAssignment, ShiftData, AvoidPair } from '@/lib/types';
-import { saveDutyAssignment, getDutyAssignmentByDate, updateDutyCounts, initializeFacultyData, getAllFaculty, getDutyHistoryByFaculty, getAllDutyAssignments, getAllDutyHistory, resetDutyCountsForDate, resetAllDutyCounts, exportBackupData, importBackupData, deleteDutyAssignment, clearAllDutyAssignments, replaceFacultyData, updateFacultyRecord, syncFacultyMetadataFromSeed, isFacultyRetiredOn, getAvoidPairs, saveAvoidPairs, isAvoidPair } from '@/lib/db-utils';
+import { saveDutyAssignment, getDutyAssignmentByDate, updateDutyCounts, initializeFacultyData, getAllFaculty, getDutyHistoryByFaculty, getAllDutyAssignments, getAllDutyHistory, resetDutyCountsForDate, resetAllDutyCounts, exportBackupData, importBackupData, deleteDutyAssignment, clearAllDutyAssignments, replaceFacultyData, updateFacultyRecord, syncFacultyMetadataFromSeed, isFacultyRetiredOn, getAvoidPairs, saveAvoidPairs, isAvoidPair, renameInDutyAssignments } from '@/lib/db-utils';
 
 type ViewMode = 'roster' | 'directory' | 'dashboard' | 'about' | 'admin';
 type AdminSection = 'overview' | 'activity' | 'users' | 'committees' | 'dontpairs' | 'college' | 'rooms' | 'shifts' | 'rules' | 'pay' | 'data';
@@ -43,6 +43,10 @@ const ageNow = (f: { birthDate?: string; birthYear?: number }, onDate?: string):
   if (f.birthYear) return { years: (onDate ? Number(onDate.slice(0, 4)) : new Date().getFullYear()) - f.birthYear, approx: true };
   return undefined;
 };
+
+/** Names are kept without titles: "Dr. A B", "Sri A B", "Smt. A B" → "A B". ("Md" is part of a name and stays.) */
+const stripSalutation = (name: string) =>
+  name.trim().replace(/\s+/g, ' ').replace(/^(?:(?:dr|prof|professor|mr|mrs|ms|miss|smt|sri|shri|shrimati)\.?\s+)+/i, '');
 
 /** Faculty types used across the app. */
 const FACULTY_TYPES = ['Associate Professor', 'Assistant Professor', 'SACT-I', 'SACT-II'] as const;
@@ -102,33 +106,33 @@ const START_EMPTY = process.env.NEXT_PUBLIC_START_EMPTY === '1';
 const SEED_FACULTY: Faculty[] = [];
 const DEFAULT_SHIFT_DURATION_HOURS = 3;
 const NTS_STAFF_OPTIONS = [
-  { name: 'Sri. Amit Basak', designation: 'Clerk' },
-  { name: 'Smt. Sayani Barua', designation: 'Clerk' },
-  { name: 'Sri. Asit Mondal', designation: 'Bearer' },
-  { name: 'Sri Shyamal Kumar Rai', designation: 'Guard' },
-  { name: 'Sri Iqbal Khan', designation: 'Guard' },
-  { name: 'Sri Naresh Das', designation: 'Laboratory Attendant' },
-  { name: 'Sri Sanjoy Seal', designation: 'Laboratory Attendant' },
-  { name: 'Sri Dipak Das', designation: 'Peon / Bearer' },
-  { name: 'Sri Arup Home Roy', designation: 'Clerk' },
-  { name: 'Smt Chhanda Das', designation: 'Peon / Bearer' },
-  { name: 'Sri Shib Shankar Oraon', designation: 'Guard' },
-  { name: 'Sri Surajit Mandal', designation: 'Guard' },
-  { name: 'Sri Keshab Das', designation: 'Sweeper' },
-  { name: 'Smt Subarna Baidya (Saha)', designation: 'Laboratory Attendant' },
-  { name: 'Sri Hrishikesh Chowdhuri', designation: 'Laboratory Attendant' },
-  { name: 'Sri Sibam Pal', designation: 'Laboratory Attendant' },
-  { name: 'Sri Nishikanta Mondal', designation: 'Laboratory Attendant' },
-  { name: 'Sri Tapan Podder', designation: 'Laboratory Attendant' },
-  { name: 'Sri Sudha Sindhu Mondal', designation: 'Library Clerk' },
-  { name: 'Sri Partha Giri', designation: 'Library Bearer' },
-  { name: 'Sri Mahadeb Pandit', designation: 'Laboratory Attendant' },
-  { name: 'Smt. Mina Sur', designation: 'Library Attendant' },
-  { name: 'Smt Jhuma Banerjee', designation: 'NCC Clerk' },
+  { name: 'Amit Basak', designation: 'Clerk' },
+  { name: 'Sayani Barua', designation: 'Clerk' },
+  { name: 'Asit Mondal', designation: 'Bearer' },
+  { name: 'Shyamal Kumar Rai', designation: 'Guard' },
+  { name: 'Iqbal Khan', designation: 'Guard' },
+  { name: 'Naresh Das', designation: 'Laboratory Attendant' },
+  { name: 'Sanjoy Seal', designation: 'Laboratory Attendant' },
+  { name: 'Dipak Das', designation: 'Peon / Bearer' },
+  { name: 'Arup Home Roy', designation: 'Clerk' },
+  { name: 'Chhanda Das', designation: 'Peon / Bearer' },
+  { name: 'Shib Shankar Oraon', designation: 'Guard' },
+  { name: 'Surajit Mandal', designation: 'Guard' },
+  { name: 'Keshab Das', designation: 'Sweeper' },
+  { name: 'Subarna Baidya (Saha)', designation: 'Laboratory Attendant' },
+  { name: 'Hrishikesh Chowdhuri', designation: 'Laboratory Attendant' },
+  { name: 'Sibam Pal', designation: 'Laboratory Attendant' },
+  { name: 'Nishikanta Mondal', designation: 'Laboratory Attendant' },
+  { name: 'Tapan Podder', designation: 'Laboratory Attendant' },
+  { name: 'Sudha Sindhu Mondal', designation: 'Library Clerk' },
+  { name: 'Partha Giri', designation: 'Library Bearer' },
+  { name: 'Mahadeb Pandit', designation: 'Laboratory Attendant' },
+  { name: 'Mina Sur', designation: 'Library Attendant' },
+  { name: 'Jhuma Banerjee', designation: 'NCC Clerk' },
   { name: "Smt. Shreya Sengupta", designation: "Typist at Teacher in Charge's Office" },
   { name: 'Saiful Islam', designation: 'Clerk' },
-  { name: 'Smt Sohita Roy', designation: 'Library Clerk' },
-  { name: 'Sri Subhendra Kr Pandit', designation: 'Library Assistant' }
+  { name: 'Sohita Roy', designation: 'Library Clerk' },
+  { name: 'Subhendra Kr Pandit', designation: 'Library Assistant' }
 ] as const;
 const WEEKDAY_OPTIONS = [
   { label: 'Monday', value: 'monday', short: 'Mon' },
@@ -775,33 +779,33 @@ const ABOUT_SECTIONS = {
 
   examCommittees: {
     university: {
-      convenor: 'Sri. Arijit Baidya',
+      convenor: 'Arijit Baidya',
       members: [
-        'Dr. Suchismita Khanra',
+        'Suchismita Khanra',
         'Md. Jiaul Anam Molla',
-        'Smt. Madhulina Das',
-        'Smt. Dipanjana Sinha',
-        'Dr. Indrani Mukherjee',
-        'Sri. Basudev Siddhya',
-        'Sri Pramod Lama',
-        'Sri Krishna Sarkar',
-        'Dr. Basari Halder',
-        'Sri Saroj Das',
-        'Sri Nandan Saha',
-        'Sri Asish Moktan',
-        'Dr. Rajkumar Bhattacharya',
-        'Sri Amit Basak (NTS)'
+        'Madhulina Das',
+        'Dipanjana Sinha',
+        'Indrani Mukherjee',
+        'Basudev Siddhya',
+        'Pramod Lama',
+        'Krishna Sarkar',
+        'Basari Halder',
+        'Saroj Das',
+        'Nandan Saha',
+        'Asish Moktan',
+        'Rajkumar Bhattacharya',
+        'Amit Basak (NTS)'
       ]
     },
     college: {
-      convenor: 'Dr. Mousumi Dasgupta and Aditya Sarkar (Joint convenor)',
+      convenor: 'Mousumi Dasgupta and Aditya Sarkar (Joint convenor)',
       members: [
-        'Dr. Arpita Mukherjee',
-        'Dr. Paramita Ray Biswas',
-        'Dr. Rajendra Yonzone',
-        'Dr. Anuva Samanta',
-        'Dr. Devleena Majumder',
-        'Dr. Mainul Hossain',
+        'Arpita Mukherjee',
+        'Paramita Ray Biswas',
+        'Rajendra Yonzone',
+        'Anuva Samanta',
+        'Devleena Majumder',
+        'Mainul Hossain',
         'Md. Saiful Islam (NTS)'
       ]
     },
@@ -884,6 +888,7 @@ export default function DutyRoster() {
   const [isEditingFaculty, setIsEditingFaculty] = useState(false);
   const [isAddFacultyOpen, setIsAddFacultyOpen] = useState(false);
   const [facultyEdit, setFacultyEdit] = useState({
+    name: '',
     designation: '',
     department: '',
     fid: '',
@@ -998,15 +1003,15 @@ export default function DutyRoster() {
       const parsed = JSON.parse(raw) as Partial<ExamCommitteesState>;
       return {
         university: {
-          convenor: parsed?.university?.convenor || getDefaultExamCommittees().university.convenor,
+          convenor: stripSalutation(parsed?.university?.convenor || getDefaultExamCommittees().university.convenor),
           members: Array.isArray(parsed?.university?.members)
-            ? parsed!.university!.members
+            ? parsed!.university!.members.map(stripSalutation)
             : [...getDefaultExamCommittees().university.members]
         },
         college: {
-          convenor: parsed?.college?.convenor || getDefaultExamCommittees().college.convenor,
+          convenor: stripSalutation(parsed?.college?.convenor || getDefaultExamCommittees().college.convenor),
           members: Array.isArray(parsed?.college?.members)
-            ? parsed!.college!.members
+            ? parsed!.college!.members.map(stripSalutation)
             : [...getDefaultExamCommittees().college.members]
         },
         ntsNote: parsed?.ntsNote || getDefaultExamCommittees().ntsNote
@@ -3068,6 +3073,7 @@ export default function DutyRoster() {
       birthYear: selectedFaculty.birthYear ? String(selectedFaculty.birthYear) : '',
       joiningDate: selectedFaculty.joiningDate || '',
       birthDate: selectedFaculty.birthDate || '',
+      name: selectedFaculty.name,
       email: selectedFaculty.email || ''
     });
     setUnavailableDateInput('');
@@ -3086,7 +3092,14 @@ export default function DutyRoster() {
       alert('Department and Designation are required.');
       return;
     }
+    const oldName = selectedFaculty.name;
+    const newName = stripSalutation(facultyEdit.name) || oldName;
+    if (newName !== oldName && getAllFaculty().some(f => f.id !== selectedFaculty.id && f.name.toLowerCase() === newName.toLowerCase())) {
+      alert(`Another faculty member is already called "${newName}".`);
+      return;
+    }
     const updated = updateFacultyRecord(selectedFaculty.id, {
+      name: newName,
       department: facultyEdit.department.trim(),
       designation: normalizeDesignation(facultyEdit.designation),
       fid: formatFidDays(parseFidDays(facultyEdit.fid)),
@@ -3104,12 +3117,26 @@ export default function DutyRoster() {
       alert('Failed to update faculty record.');
       return;
     }
+    let renamedPlaces = 0;
+    if (newName !== oldName) {
+      // Carry the new name into saved rosters, unsaved drafts and the chart open now.
+      renamedPlaces = renameInDutyAssignments(oldName, newName);
+      Object.keys(localStorage).filter(k => k.startsWith(DRAFT_KEY_PREFIX)).forEach(k => {
+        const raw = localStorage.getItem(k);
+        if (raw && raw.includes(JSON.stringify(oldName))) localStorage.setItem(k, raw.split(JSON.stringify(oldName)).join(JSON.stringify(newName)));
+      });
+      const swap = (rooms: Room[]) => rooms.map(r => ({ ...r, slots: r.slots.map(sl => (sl.facultyName === oldName ? { ...sl, facultyName: newName } : sl)) }));
+      setRooms1(prev => swap(prev));
+      setRooms2(prev => swap(prev));
+      setSuper1(prev => (prev === oldName ? newName : prev));
+      setSuper2(prev => (prev === oldName ? newName : prev));
+    }
     setSelectedFaculty(updated);
     setIsEditingFaculty(false);
     setUnavailableDateInput('');
     setAvailableFaculty(getAvailableFacultyByDate(selectedDate, getAllFaculty()));
     setDataVersion(v => v + 1);
-    void syncBackupToBlob(['faculty']);
+    void syncBackupToBlob(renamedPlaces ? ['duties', 'faculty'] : ['faculty']);
   };
 
   const toggleFidDay = (day: string) => {
@@ -3199,7 +3226,7 @@ export default function DutyRoster() {
   const saveNewFaculty = () => {
     if (!requireAdminMode('Adding faculty')) return;
     const id = newFacultyForm.id.trim();
-    const name = newFacultyForm.name.trim();
+    const name = stripSalutation(newFacultyForm.name);
     const designation = newFacultyForm.designation.trim();
     const department = newFacultyForm.department.trim();
 
@@ -3624,7 +3651,7 @@ export default function DutyRoster() {
           committee: { tone: 'role-committee', text: 'Sees and prints all charts and reports. Cannot edit.' },
           teacher: { tone: 'role-teacher', text: 'Sees only their own duties and remuneration, on any phone.' }
         };
-        const pickedFaculty = facultyList.find(f => f.name.toLowerCase() === newMember.name.trim().toLowerCase());
+        const pickedFaculty = facultyList.find(f => f.name.toLowerCase() === stripSalutation(newMember.name).toLowerCase());
         const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(newMember.email.trim());
         const canAdd = emailOk && (newMember.role !== 'teacher' || Boolean(pickedFaculty));
 
@@ -3802,7 +3829,7 @@ export default function DutyRoster() {
                   </div>
                   <form className="flex gap-2" onSubmit={e => {
                     e.preventDefault();
-                    const v = committeeNewName[k].trim();
+                    const v = stripSalutation(committeeNewName[k]);
                     if (!v) return;
                     setC(p => (p[k].members.some(x => x.toLowerCase() === v.toLowerCase()) ? p : { ...p, [k]: { ...p[k], members: [...p[k].members, v] } }));
                     setCommitteeNewName(x => ({ ...x, [k]: '' }));
@@ -4566,7 +4593,7 @@ export default function DutyRoster() {
       const incoming: Faculty[] = parsed.map((item: any, idx: number) => {
         const id = str(item?.id);
         const prev = id ? existingById.get(id) : undefined;
-        const name = str(item?.name) || prev?.name || '';
+        const name = stripSalutation(str(item?.name) || prev?.name || '');
         const department = str(item?.department) || prev?.department || '';
         const designation = normalizeDesignation(str(item?.designation) || prev?.designation || '');
         if (!name || !department || !designation) {
@@ -6522,6 +6549,21 @@ export default function DutyRoster() {
                   );
                 })()}
 
+                {isEditingFaculty && (
+                  <div className="space-y-1.5">
+                    <label className="text-slate-600 text-sm font-medium" htmlFor="faculty-name-edit">Full name</label>
+                    <input
+                      id="faculty-name-edit"
+                      type="text"
+                      value={facultyEdit.name}
+                      onChange={(e) => setFacultyEdit(v => ({ ...v, name: e.target.value }))}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                    />
+                    {facultyEdit.name.trim() && facultyEdit.name.trim() !== selectedFaculty.name && (
+                      <p className="text-xs text-slate-500">Saved rosters and drafts will be updated to the new name.</p>
+                    )}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 text-slate-600 text-sm font-medium">
@@ -7495,7 +7537,7 @@ export default function DutyRoster() {
           {/* Footer */}
           <section className="theme-card rounded-2xl p-6 border border-slate-200 text-center">
             <p className="text-sm text-slate-600 mb-2">
-              Developed by <span className="font-semibold text-slate-900">Dr. Mainul Hossain</span> with assistance from AI technology
+              Developed by <span className="font-semibold text-slate-900">Mainul Hossain</span> with assistance from AI technology
             </p>
             <div className="flex flex-wrap gap-2 justify-center text-xs text-slate-500">
               <span>Version 1.0.0</span><span>•</span>
